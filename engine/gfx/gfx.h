@@ -57,6 +57,15 @@ void gfx_blit(OL_Surface *s, int x, int y,
               int alpha, int flipX, int flipY, float angle,
               float scaleX, float scaleY, int z, unsigned tint);
 
+/* Text blit with sub-pixel placement and bilinear filtering, matching how
+ * intraFont (and therefore OneLua) rasterizes PGF glyphs.  The source
+ * rectangle must have at least one transparent pixel of padding in the
+ * atlas; UVs are expanded by a quarter texel so edges fade into that
+ * padding instead of clamping. */
+void gfx_blit_text(OL_Surface *s, float x, float y,
+                   int sx, int sy, int sw, int sh,
+                   float scaleX, float scaleY, unsigned tint);
+
 void gfx_cache_note(void);
 
 #endif

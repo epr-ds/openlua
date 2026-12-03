@@ -46,16 +46,19 @@ nothing, because OpenLua colours are already concrete ABGR words.
 | `screen.textwidth(text [, handle])` | Legacy OpenLua form: measure text in pixels. |
 | `screen.textwidth(text [, size])` | OneLua form: measure with the default font at `size`. |
 | `screen.textwidth(font, text [, size])` | OneLua form with an explicit font. |
-| `screen.textheight([font [, size]])` | Height of the font's glyph ink box in pixels (the OneLua value). The `size` argument is accepted but ignored, matching OneLua. |
+| `screen.textheight([font [, size]])` | The font's line height as computed by the PGF loader (the value OneLua reports). The `size` argument is accepted but ignored, matching OneLua. |
 | `screen.textheight(size)` | Same height for the default font; the size value is ignored. |
 
 `size` scales drawing and text width (`1.0` is the font's native cell height);
-`screen.textheight` ignores it, as OneLua does. `color` is
-an ABGR tint, `shadow` is an ABGR shadow colour (a 1 px offset scaled with the
-text) and `align` accepts `__ALEFT`, `__ACENTER`, `__ARIGHT` or `__AFULL`.
-Centred and right-aligned text is positioned per line. The OneLua shadow-style
-constants `__SLEFT`, `__SRIGHT`, `__STHROUGH` and `__SSEESAW` are registered for
-source compatibility; OpenLua always draws one shadow per glyph.
+`screen.textheight` ignores it, as OneLua does. `color` is an ABGR tint and
+`align` accepts `__ALEFT`, `__ACENTER`, `__ARIGHT` or `__AFULL`. Centred and
+right-aligned text is positioned per line using the unfloored advance width.
+For PGF fonts, `shadow` is an ABGR colour applied to the font's own baked
+shadow glyphs, which are all drawn before the character glyphs; PNG/SFont
+fonts keep the 1 px (scaled) offset copy. A zero or omitted shadow draws
+nothing, and a fully transparent colour leaves no visible pixels. The OneLua
+shadow-style constants `__SLEFT`, `__SRIGHT`, `__STHROUGH` and `__SSEESAW` are
+registered for source compatibility; each call draws one shadow pass.
 
 OpenLua loads OneLua's built-in default font from `oneFont.pgf` beside the
 EBOOT at startup (falling back to a baked `oneFont.png` when PGF decoding is
@@ -196,11 +199,13 @@ PGF advances and bearings are taken from the font metrics, so text is
 proportionally spaced. `screen.print` and `screen.textwidth` use the default
 selected by `font.setdefault` unless a handle is passed explicitly.
 
-`screen.textheight(font)` reports the font's ink-box height (the span from the
-tallest glyph top to the lowest glyph bottom) and ignores the text size, as
-OneLua does. Consider `oneFont.pgf`: 20 px. The vertical text anchor is
-`0.7 * maxAscender`, OneLua's default-size baseline, so glyphs land at the
-same rows as OneLua for the same `x`/`y` regardless of the requested scale.
+`screen.textheight(font)` reports the line height computed by the PGF loader's
+finalize simulation — the same integer OneLua stores in its font struct — and
+ignores the text size, as OneLua does. It is not the visible ink span:
+`oneFont.pgf` reports 20, `halo5-ltn0` 16 and `halo-ltn0` 13. The vertical text
+anchor is `0.7 * maxAscender`, OneLua's default-size baseline, so glyphs land
+at the same rows as OneLua for the same `x`/`y` regardless of the requested
+scale.
 
 ### Fixed-cell PNG fonts (`font.new`)
 
@@ -236,6 +241,10 @@ host tests or apps that ship their own fonts — the default stays unset until
 `font.setdefault(handle)` or `screen.font(handle)` is called. Loading a font
 with `font.load`, `font.new` or `sfont.load` never changes the default
 implicitly. `font.setdefault()` with no arguments returns the current handle.
+
+OneLua's runtime exits at startup when `oneFont.pgf` is missing; OpenLua
+instead keeps running and leaves the default unset, so `screen.print` without
+an explicit handle raises a Lua error until a font is supplied.
 
 ### Classic variable-width SFont (`sfont`)
 
@@ -1422,7 +1431,8 @@ implemented yet.
 | Hardware audio route | `hw.audioout(mode)` uses `sceAudioRoutingSetMode`; PPSSPP 1.20.4's `GetMode` HLE always returns `0` | #36 |
 | Compound assignment | OpenLua's vendored Lua 5.1 lexer/parser accepts OneLua's `+=`, `-=`, `*=`, `/=`, `%=` and `^=`. This is a source-language extension, not a new runtime module | — |
 | PGF decoding | OpenLua decodes revision-2 PGF files in-process (`engine/font/pgf.c`), without Sony's `sceFont`/`libfont.prx`. Unsupported or truncated containers fall back to a same-stem `.png` SFont atlas | — |
-| Text height | `screen.textheight` returns the font's ink-box span and ignores the size argument, matching OneLua (for example `oneFont.pgf` → 20). Glyphs are anchored at `0.7 * maxAscender` so text lands on the same rows as OneLua | — |
+| Text height | `screen.textheight` returns the loader-computed line height and ignores the size argument, matching OneLua (for example `oneFont.pgf` → 20, `halo5-ltn0` → 16, `halo-ltn0` → 13). Glyphs are anchored at `0.7 * maxAscender` so text lands on the same rows as OneLua | — |
+| PGF shadows | Revision-2 shadow maps are decoded and the baked shadow bitmaps are drawn in a first pass with the font's `shadowScale`, matching intraFont. PNG/SFont fonts keep the offset-copy shadow | — |
 | Default font | OpenLua loads `oneFont.pgf` beside the EBOOT (or its baked `oneFont.png` fallback) as the default at startup, matching OneLua. Apps without those files keep a nil default until `font.setdefault` is called | — |
 | MP3 audio | Streamed through the vendored minimp3 decoder (CC0), resampled to 44100 Hz mono (the PSP channel rate) by a per-sound output thread; S3M/other tracker formats are still unsupported | — |
 | `screen.print` scale default | OneLua defaults the size argument to `0.7`; OpenLua defaults to `1.0` to preserve the existing OpenLua behaviour. Pass an explicit size for OneLua-identical output | — |

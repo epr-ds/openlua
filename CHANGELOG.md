@@ -12,13 +12,17 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   render on real hardware and in PPSSPP. The decoder uses a bounds-checked
   LSB-first bit reader with per-glyph seeks, packs printable ASCII
   (`0x20`..`0x7E`) into a <=512 px atlas and expands 4-bit coverage to white
-  ABGR. `screen.textheight` returns the glyph ink-box span (for example 20 px
-  for `oneFont.pgf`) and ignores its size argument like OneLua, while text is
-  anchored at `0.7 * maxAscender` so glyphs land on the same rows as OneLua at
-  any requested scale. Revision-3 or truncated PGFs fall back to the same-stem
+  ABGR. Glyph placement follows intraFont's 26.6 advances quantized to
+  quarter-pixel pen steps, 7-bit signed bearings and the unfloored alignment
+  width; PGF shadow maps are parsed and the baked shadow bitmaps are drawn in a
+  first pass. `screen.textheight` returns the loader-computed line height
+  (20 px for `oneFont.pgf`, 16 for `halo5-ltn0`, 13 for `halo-ltn0`) and
+  ignores its size argument like OneLua, while text is anchored at
+  `0.7 * maxAscender` so glyphs land on the same rows as OneLua at any
+  requested scale. Revision-3 or truncated PGFs fall back to the same-stem
   `.png` atlas. Removes the `OPENLUA_NO_PGF` build split and its sceFont stubs;
   adds `tools/gen_pgf_fixture.py` and committed fixture PGFs, with host coverage
-  (`pgf C: 36 checks`, `pgf Lua: 20 assertions`, `compat: 57`).
+  (`pgf C: 54 checks`, `pgf Lua: 20 assertions`, `compat: 57`).
 - Built-in Entity Component System (`ecs`) with `ecs.world()`/`ecs.new()`,
   `spawn`/`create`, component `set`/`get`/`has`/`remove`, `query`, systems,
   `update` and `clear`. Entities are userdata handles carrying a slot

@@ -3,6 +3,7 @@
  * place to record the last blit so tests can inspect source rectangles. */
 #include "engine/gfx/gfx.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +13,8 @@ int font_stub_last_x, font_stub_last_y;
 int font_stub_last_sx, font_stub_last_sy;
 int font_stub_last_sw, font_stub_last_sh;
 unsigned int font_stub_last_tint;
+float font_stub_last_fx, font_stub_last_fy;
+float font_stub_last_scale_x, font_stub_last_scale_y;
 
 OL_Surface *gfx_surface_new(int w, int h)
 {
@@ -55,6 +58,27 @@ void gfx_blit(OL_Surface *s, int x, int y,
     font_stub_last_sy = sy;
     font_stub_last_sw = sw;
     font_stub_last_sh = sh;
+    font_stub_last_tint = tint;
+}
+
+/* Sub-pixel glyph blit used by PGF text.  Record the rounded destination so
+ * the existing integer-oriented checks keep working. */
+void gfx_blit_text(OL_Surface *s, float x, float y,
+                   int sx, int sy, int sw, int sh,
+                   float scaleX, float scaleY, unsigned int tint)
+{
+    font_stub_blits++;
+    font_stub_last_surface = s;
+    font_stub_last_fx = x;
+    font_stub_last_fy = y;
+    font_stub_last_x = (int)lrintf(x);
+    font_stub_last_y = (int)lrintf(y);
+    font_stub_last_sx = sx;
+    font_stub_last_sy = sy;
+    font_stub_last_sw = sw;
+    font_stub_last_sh = sh;
+    font_stub_last_scale_x = scaleX;
+    font_stub_last_scale_y = scaleY;
     font_stub_last_tint = tint;
 }
 

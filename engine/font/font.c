@@ -277,8 +277,10 @@ int font_cellh(int h)
 }
 
 /* Height OneLua reports for `screen.textheight(font)`: PGF fonts use the
- * ink-box span derived from the glyph data; atlas fonts keep their cell
- * height.  The value is deliberately independent of the text `size`. */
+ * loader-computed line height (the same simulation OneLua runs while
+ * finalizing the font); atlas fonts keep their cell height.  The value is
+ * deliberately independent of the text `size` and is not the visible ink
+ * span. */
 int font_textheight(int h)
 {
     if (h < 1 || h > FONT_MAX || !g_fonts[h - 1].used) return 0;
@@ -639,6 +641,24 @@ int font_draw_text_scaled(int h, int x0, int y0, const char *text,
     return (int)(x + 0.5f);
 }
 
+float font_draw_text_scaled_f(int h, float x0, float y0, const char *text,
+                              unsigned int tint, float scale)
+{
+    if (h < 1 || h > FONT_MAX || !g_fonts[h - 1].used || !text)
+        return x0;
+    if (!(scale > 0.0f))
+        scale = 1.0f;
+
+    int i = h - 1;
+    if (g_fonts[i].kind == FONT_KIND_PGF)
+        return pgf_draw_text_scaled_f(g_fonts[i].pgf, x0, y0, text, tint,
+                                      scale);
+
+    /* Atlas fonts keep the historical integer origin. */
+    return (float)font_draw_text_scaled(h, (int)x0, (int)y0, text, tint,
+                                        scale);
+}
+
 int font_textwidth_scaled(const char *text, int h, float scale)
 {
     if (!(scale > 0.0f))
@@ -652,6 +672,49 @@ int font_textwidth_scaled(const char *text, int h, float scale)
 
     /* OneLua truncates the scaled width (intraFontMeasureText result). */
     return (int)((float)font_textwidth(text, h) * scale);
+}
+
+float font_textwidth_scaled_f(const char *text, int h, float scale)
+{
+    if (!(scale > 0.0f))
+        scale = 1.0f;
+
+    if (h >= 1 && h <= FONT_MAX && g_fonts[h - 1].used &&
+        g_fonts[h - 1].kind == FONT_KIND_PGF)
+        return pgf_textwidth_scaled_f(g_fonts[h - 1].pgf, text, scale);
+
+    return (float)font_textwidth_scaled(text, h, scale);
+}
+
+int font_is_pgf(int h)
+{
+    return h >= 1 && h <= FONT_MAX && g_fonts[h - 1].used &&
+           g_fonts[h - 1].kind == FONT_KIND_PGF;
+}
+
+void font_draw_shadow_text_scaled(int h, int x0, int y0, const char *text,
+                                  unsigned int tint, float scale)
+{
+    if (h < 1 || h > FONT_MAX || !g_fonts[h - 1].used || !text)
+        return;
+    if (!(scale > 0.0f))
+        scale = 1.0f;
+    if (g_fonts[h - 1].kind == FONT_KIND_PGF)
+        pgf_draw_shadow_text_scaled(g_fonts[h - 1].pgf, x0, y0, text, tint,
+                                    scale);
+}
+
+void font_draw_shadow_text_scaled_f(int h, float x0, float y0,
+                                    const char *text, unsigned int tint,
+                                    float scale)
+{
+    if (h < 1 || h > FONT_MAX || !g_fonts[h - 1].used || !text)
+        return;
+    if (!(scale > 0.0f))
+        scale = 1.0f;
+    if (g_fonts[h - 1].kind == FONT_KIND_PGF)
+        pgf_draw_shadow_text_scaled_f(g_fonts[h - 1].pgf, x0, y0, text, tint,
+                                      scale);
 }
 
 int font_textwidth(const char *text, int h)
@@ -948,9 +1011,13 @@ static int ol_is_font_handle(lua_State *L, int idx)
     return h >= 1 && h <= FONT_MAX && g_fonts[h - 1].used;
 }
 
-/* Draw a (possibly multi-line) string with per-line alignment. */
-static int print_block(int h, const char *text, int x, int y,
-                       unsigned int tint, float scale, int align)
+/* Draw a (possibly multi-line) string with per-line alignment.  `shadow`
+ * selects the PGF shadow-glyph pass instead of the character glyphs.
+ * x/y stay float: OneLua computes right/center offsets from the unfloored
+ * width and rasterizes the first glyph on that sub-pixel boundary. */
+static int print_block_mode(int h, const char *text, float x, float y,
+                            unsigned int tint, float scale, int align,
+                            int shadow)
 {
     int step = (int)((float)font_cellh(h) * scale + 0.5f);
     if (step < 1)
@@ -958,8 +1025,8 @@ static int print_block(int h, const char *text, int x, int y,
 
     char stackbuf[256];
     const char *p = text;
-    int lineY = y;
-    int endX = x;
+    float lineY = y;
+    float endX = x;
 
     for (;;) {
         const char *nl = strchr(p, '\n');
@@ -973,22 +1040,33 @@ static int print_block(int h, const char *text, int x, int y,
             if (!buf) {
                 /* Out of memory: draw the unaligned remainder rather than
                  * dropping text. */
-                endX = font_draw_text_scaled(h, x, lineY, p, tint, scale);
+                if (shadow) {
+                    font_draw_shadow_text_scaled_f(h, x, lineY, p, tint,
+                                                   scale);
+                } else {
+                    endX = font_draw_text_scaled_f(h, x, lineY, p, tint,
+                                                   scale);
+                }
                 break;
             }
         }
         memcpy(buf, p, len);
         buf[len] = '\0';
 
-        int lx = x;
+        float lx = x;
         if (align == OL_ALIGN_CENTER || align == OL_ALIGN_RIGHT) {
-            int w = font_textwidth_scaled(buf, h, scale);
-            lx -= (align == OL_ALIGN_CENTER) ? w / 2 : w;
+            float w = font_textwidth_scaled_f(buf, h, scale);
+            lx -= (align == OL_ALIGN_CENTER) ? w * 0.5f : w;
         }
 
-        int ex = font_draw_text_scaled(h, lx, lineY, buf, tint, scale);
-        if (lx == x)
-            endX = ex;
+        if (shadow) {
+            font_draw_shadow_text_scaled_f(h, lx, lineY, buf, tint, scale);
+        } else {
+            float ex = font_draw_text_scaled_f(h, lx, lineY, buf, tint,
+                                               scale);
+            if (lx == x)
+                endX = ex;
+        }
 
         if (buf != stackbuf)
             free(buf);
@@ -996,15 +1074,23 @@ static int print_block(int h, const char *text, int x, int y,
         if (!nl)
             break;
         p = nl + 1;
-        lineY += step;
+        lineY += (float)step;
     }
-    return endX;
+    return (int)endX;
+}
+
+static int print_block(int h, const char *text, int x, int y,
+                       unsigned int tint, float scale, int align)
+{
+    return print_block_mode(h, text, (float)x, (float)y, tint, scale, align,
+                            0);
 }
 
 static int l_screen_print(lua_State *L)
 {
     int top = lua_gettop(L);
-    int x, y, h = 0, first;
+    int h = 0, first;
+    float x, y;
     const char *text;
 
     /* OneLua font-first form:
@@ -1014,13 +1100,13 @@ static int l_screen_print(lua_State *L)
     if (top >= 4 && lua_type(L, 1) == LUA_TNUMBER &&
         lua_type(L, 4) == LUA_TSTRING) {
         h = (int)luaL_checkinteger(L, 1);
-        x = (int)luaL_checkinteger(L, 2);
-        y = (int)luaL_checkinteger(L, 3);
+        x = (float)luaL_checknumber(L, 2);
+        y = (float)luaL_checknumber(L, 3);
         text = luaL_checkstring(L, 4);
         first = 5;
     } else {
-        x = (int)luaL_checkinteger(L, 1);
-        y = (int)luaL_checkinteger(L, 2);
+        x = (float)luaL_checknumber(L, 1);
+        y = (float)luaL_checknumber(L, 2);
         text = luaL_checkstring(L, 3);
         first = 4;
     }
@@ -1055,13 +1141,25 @@ static int l_screen_print(lua_State *L)
         scale = 1.0f;
 
     if (shadow != 0) {
-        int off = (int)(scale + 0.5f);
-        if (off < 1)
-            off = 1;
-        print_block(h, text, x + off, y + off, shadow, scale, align);
+        if (font_is_pgf(h)) {
+            /* intraFont emits every PGF shadow vertex before the glyph
+             * vertices, so overlapping shadows stay behind all text. */
+            print_block_mode(h, text, x, y, shadow, scale, align, 1);
+        } else {
+            /* Legacy atlas fonts keep the offset-copy fallback. */
+            int off = (int)(scale + 0.5f);
+            if (off < 1)
+                off = 1;
+            print_block(h, text, (int)x + off, (int)y + off, shadow, scale,
+                        align);
+        }
     }
 
-    int endX = print_block(h, text, x, y, tint, scale, align);
+    int endX;
+    if (font_is_pgf(h))
+        endX = print_block_mode(h, text, x, y, tint, scale, align, 0);
+    else
+        endX = print_block(h, text, (int)x, (int)y, tint, scale, align);
     lua_pushinteger(L, endX);
     return 1;
 }

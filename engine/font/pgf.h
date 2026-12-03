@@ -26,7 +26,8 @@ int pgf_nchars(const OL_PgfFont *font);
 int pgf_cellw(const OL_PgfFont *font);
 int pgf_cellh(const OL_PgfFont *font);
 
-/** Ink-box height in pixels, matching OneLua's `screen.textheight(font)`. */
+/** Loader-computed text height, matching OneLua's `screen.textheight(font)`.
+ *  It ignores the requested size and is not the visible ink span. */
 int pgf_textheight(const OL_PgfFont *font);
 
 /** Draw one ASCII glyph. (x,y) is the top-left of the text line. */
@@ -45,10 +46,32 @@ int pgf_draw_text(OL_PgfFont *font, int x, int y, const char *text,
 int pgf_draw_text_scaled(OL_PgfFont *font, int x, int y, const char *text,
                          unsigned int tint, float scale);
 
+/** Float-origin variant used by OneLua's screen.print path: right/center
+ *  alignment must use the unfloored width, and the pen may start on a
+ *  sub-pixel boundary.  Returns the final X cursor as a float. */
+float pgf_draw_text_scaled_f(OL_PgfFont *font, float x, float y,
+                             const char *text, unsigned int tint,
+                             float scale);
+
+/** Draw the PGF font's baked shadow glyphs for a string.  Shadow bitmaps
+ *  are oversampled by 64/shadowScale, like intraFont.  Call once for the
+ *  whole string before drawing the character glyphs. */
+void pgf_draw_shadow_text_scaled(OL_PgfFont *font, int x, int y,
+                                 const char *text, unsigned int tint,
+                                 float scale);
+
+/** Float-origin variant of pgf_draw_shadow_text_scaled. */
+void pgf_draw_shadow_text_scaled_f(OL_PgfFont *font, float x, float y,
+                                   const char *text, unsigned int tint,
+                                   float scale);
+
 /** Pixel width of a string using the font's advances. */
 int pgf_textwidth(OL_PgfFont *font, const char *text);
 
 /** Scaled variant of pgf_textwidth. */
 int pgf_textwidth_scaled(OL_PgfFont *font, const char *text, float scale);
+
+/** Unfloored scaled width (OneLua aligns with this value). */
+float pgf_textwidth_scaled_f(OL_PgfFont *font, const char *text, float scale);
 
 #endif /* OL_PGF_H */

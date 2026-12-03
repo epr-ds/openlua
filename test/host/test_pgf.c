@@ -28,6 +28,8 @@ extern int font_stub_last_x, font_stub_last_y;
 extern int font_stub_last_sx, font_stub_last_sy;
 extern int font_stub_last_sw, font_stub_last_sh;
 extern unsigned int font_stub_last_tint;
+extern float font_stub_last_fx, font_stub_last_fy;
+extern float font_stub_last_scale_x, font_stub_last_scale_y;
 
 static unsigned int atlas_pixel(int x, int y)
 {
@@ -58,7 +60,8 @@ int main(int argc, char **argv)
     check(f > 0, "synthetic revision 2 PGF decodes");
     check(font_nchars(f) == 95, "PGF exposes printable ASCII");
     check(font_cellh(f) == 18, "line height comes from maxBaseY/maxDescender");
-    check(font_textheight(f) == 8, "text height is the glyph ink span");
+    check(font_textheight(f) == 4,
+          "text height is OneLua's finalize row, not the ink span");
     check(font_cellw(f) == 6, "cell width comes from the widest advance");
 
     check(font_textwidth("AB", f) == 12, "text width sums 26.6 advances");
@@ -68,8 +71,8 @@ int main(int argc, char **argv)
     check(font_textwidth("Z", f) == 0, "glyph mapped outside the table is absent");
     check(font_textwidth_scaled("AB", f, 0.5f) == 6, "scaled width halves");
 
-    /* Row-major glyphs: 'A' is packed at the atlas origin, 'B' right after it
-     * and both sit on the baseline reported by maxBaseYAdjust. */
+    /* Row-major glyphs: every cell has a one-pixel transparent border, so
+     * 'A' starts at (1,1) and 'B' follows it. */
     int before = font_stub_blits;
     int endx = font_draw_text(f, 10, 20, "AB", 0xFFFFFFFFu);
     check(endx == 22, "draw_text returns the final X cursor");
@@ -79,7 +82,7 @@ int main(int argc, char **argv)
           "atlas stays within the 512px GE texture limit");
     check(font_stub_last_sw == 6 && font_stub_last_sh == 8,
           "glyph source rectangle matches the bitmap");
-    check(font_stub_last_sx == 7 && font_stub_last_sy == 0,
+    check(font_stub_last_sx == 9 && font_stub_last_sy == 1,
           "'B' is packed after 'A'");
     check(font_stub_last_x == 17 && font_stub_last_y == 24,
           "bearing and baseline place the glyph");
@@ -88,28 +91,30 @@ int main(int argc, char **argv)
     before = font_stub_blits;
     font_draw_glyph(f, 10, 20, 'A', 0xFFFFFFFFu);
     check(font_stub_blits == before + 1, "single glyph draws once");
-    check(font_stub_last_sx == 0 && font_stub_last_sy == 0,
-          "'A' starts at the atlas origin");
+    check(font_stub_last_sx == 1 && font_stub_last_sy == 1,
+          "'A' starts inside the atlas border");
     check(font_stub_last_x == 11 && font_stub_last_y == 24,
           "single glyph applies bearing and baseline");
 
     /* RLE expansion: pixel value is (x + y) & 15, stored as 4-bit coverage. */
-    check(atlas_pixel(0, 0) == 0x00FFFFFFu, "zero coverage becomes transparent");
-    check(atlas_pixel(1, 0) == 0x11FFFFFFu, "coverage expands to white alpha");
-    check(atlas_pixel(5, 7) == 0xCCFFFFFFu, "last pixel of 'A' decodes");
+    check(atlas_pixel(0, 0) == 0x00FFFFFFu,
+          "atlas border is white-transparent");
+    check(atlas_pixel(1, 1) == 0x00FFFFFFu, "zero coverage becomes transparent");
+    check(atlas_pixel(2, 1) == 0x11FFFFFFu, "coverage expands to white alpha");
+    check(atlas_pixel(6, 8) == 0xCCFFFFFFu, "last pixel of 'A' decodes");
 
     /* Column-major glyph. */
     font_draw_glyph(f, 0, 0, 'C', 0xFFFFFFFFu);
-    check(font_stub_last_sx == 14 && font_stub_last_sy == 0,
+    check(font_stub_last_sx == 17 && font_stub_last_sy == 1,
           "column-major glyph packed after 'B'");
     check(font_stub_last_sw == 4 && font_stub_last_sh == 5,
           "column-major glyph keeps its size");
-    check(atlas_pixel(14 + 2, 3) == 0xEEFFFFFFu,
+    check(atlas_pixel(17 + 2, 1 + 3) == 0xEEFFFFFFu,
           "column-major bitmap is transposed back");
 
     /* Index-table glyph. */
     font_draw_glyph(f, 0, 0, 'D', 0xFFFFFFFFu);
-    check(font_stub_last_sx == 19 && font_stub_last_sw == 6,
+    check(font_stub_last_sx == 23 && font_stub_last_sw == 6,
           "index-table glyph packed after 'C'");
 
     before = font_stub_blits;
@@ -119,6 +124,48 @@ int main(int argc, char **argv)
 
     endx = font_draw_text_scaled(f, 10, 20, "AB", 0xFFFFFFFFu, 0.5f);
     check(endx == 16, "scaled draw returns the scaled X cursor");
+
+    /* Baked PGF shadows: A and B share shadowID 0 (owner 'A'), C uses
+     * shadowID 1 (owner 'C', V rows) and D has no shadow.  shadowScale is
+     * 32, so the bitmaps are oversampled 2x, exactly like intraFont. */
+    check(font_is_pgf(f) == 1, "PGF handle is reported as a PGF font");
+    before = font_stub_blits;
+    font_draw_shadow_text_scaled(f, 10, 20, "AB", 0xFF000000u, 1.0f);
+    check(font_stub_blits == before + 2, "shadow pass emits one blit per glyph");
+    check(font_stub_last_sx == 7 && font_stub_last_sy == 11,
+          "B's shared shadow is packed after A's shadow cell");
+    check(font_stub_last_sw == 4 && font_stub_last_sh == 3,
+          "shadow source rectangle keeps the shadow bitmap size");
+    check(font_stub_last_fx == 14.0f && font_stub_last_fy == 21.0f,
+          "shadow bearing and top are oversampled 2x");
+    check(font_stub_last_scale_x == 2.0f && font_stub_last_scale_y == 2.0f,
+          "shadow bitmap is drawn at 64/shadowScale");
+    check(font_stub_last_tint == 0xFF000000u, "shadow colour is forwarded");
+
+    check(atlas_pixel(1, 11) == 0x00FFFFFFu,
+          "shadow atlas cell keeps white-transparent zero coverage");
+    check(atlas_pixel(2, 11) == 0x33FFFFFFu, "A shadow row-major pixels decode");
+    check(atlas_pixel(1, 12) == 0xCCFFFFFFu, "A shadow second row decodes");
+
+    font_draw_shadow_text_scaled(f, 10, 20, "C", 0xFF000000u, 1.0f);
+    check(font_stub_last_sx == 13 && font_stub_last_sy == 11,
+          "C shadow cell follows the shared A/B shadow cells");
+    check(font_stub_last_sw == 3 && font_stub_last_sh == 4,
+          "V-row shadow keeps its size");
+    check(atlas_pixel(14, 11) == 0x44FFFFFFu,
+          "V-row shadow is transposed back to horizontal rows");
+    check(atlas_pixel(13, 12) == 0x55FFFFFFu,
+          "V-row shadow second column lands in the next row");
+
+    before = font_stub_blits;
+    font_draw_shadow_text_scaled(f, 10, 20, "D", 0xFF000000u, 1.0f);
+    check(font_stub_blits == before, "glyph without a shadow draws nothing");
+
+    font_draw_shadow_text_scaled(f, 10, 20, "A", 0xFF000000u, 0.5f);
+    check(font_stub_last_fx == 9.0f && font_stub_last_fy == 26.0f,
+          "scaled shadow keeps the half-size oversampled position");
+    check(font_stub_last_scale_x == 1.0f && font_stub_last_scale_y == 1.0f,
+          "scaled shadow halves the 2x oversampling");
 
     font_free(f);
     check(font_nchars(f) == 0, "PGF handle is released");

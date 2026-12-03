@@ -47,6 +47,7 @@
 #define PGF_O_ADV_LEN    261
 #define PGF_O_SHADOW_LEN 364
 #define PGF_O_SHADOW_BPE 368
+#define PGF_O_SHADOW_SCALE 376
 
 /* Glyph bitmap direction flags. */
 #define PGF_BMP_H_ROWS 0x01
@@ -72,6 +73,17 @@ typedef struct {
     int atlasX, atlasY;      /* packed into a line's row height          */
     unsigned long long recordOff;
     size_t bitmapByte;       /* bitmap start inside the record           */
+
+    /* Shadow glyph bookkeeping (resolved in pass 1b). */
+    unsigned int shadowID;
+    unsigned int size14;     /* first field: shadow record byte offset   */
+    int shadowW, shadowH;
+    int shadowLeft7;
+    int shadowTop7;
+    int shadowHasBitmap;
+    int shadowVertical;
+    unsigned long long shadowBitmapOff;
+    int shadowAtlasX, shadowAtlasY;
 } PGFCell;
 
 /* Interleaved [horizontal, vertical] pairs of the PGF metric tables. */
@@ -92,11 +104,20 @@ struct OL_PgfFont {
     int shiftY[PGF_COUNT];   /* bitmap top bearing, pixels               */
     int advance[PGF_COUNT];  /* advance in 1/4 pixels (intraFont units)  */
 
-    int height;              /* ink box span, pixels (OneLua text height) */
+    int height;              /* loader row height, pixels (OneLua text height) */
     int baseline;            /* OneLua text anchor, pixels below line top  */
     int lineH;               /* line height, pixels                       */
     int cellW;               /* widest advance, pixels                    */
     int spaceAdv;            /* space/tab advance, 1/4 pixels            */
+    int shadowScale;         /* PGF shadow bitmap oversampling factor     */
+
+    int shadowHas[PGF_COUNT];
+    int shadowAtlasX[PGF_COUNT];
+    int shadowAtlasY[PGF_COUNT];
+    int shadowW[PGF_COUNT];
+    int shadowH[PGF_COUNT];
+    int shadowShiftX[PGF_COUNT]; /* shadow left bearing, pixels           */
+    int shadowShiftY[PGF_COUNT]; /* shadow top bearing above baseline     */
 };
 
 /* ----------------------------------------------------------------------
@@ -260,7 +281,7 @@ static int pgf_parse_record(const unsigned char *rec, size_t recLen,
     b.pos = 0;
     b.ok = 1;
 
-    (void)pgf_bits(&b, 14);           /* uncompressed bitmap size */
+    c->size14 = pgf_bits(&b, 14);     /* char size / shadow record offset */
     c->w = (int)pgf_bits(&b, 7);
     c->h = (int)pgf_bits(&b, 7);
     c->left7 = pgf_sign7(pgf_bits(&b, 7)); /* left bearing */
@@ -269,7 +290,7 @@ static int pgf_parse_record(const unsigned char *rec, size_t recLen,
     (void)pgf_bits(&b, 2);            /* shadow flags  */
     (void)pgf_bits(&b, 2);
     (void)pgf_bits(&b, 3);
-    (void)pgf_bits(&b, 9);            /* shadow glyph  */
+    c->shadowID = pgf_bits(&b, 9);    /* index into the shadow map */
 
     (void)pgf_metric(&b, dimT, flags & PGF_METRIC_DIM);
     c->xadj = pgf_metric(&b, xT, flags & PGF_METRIC_BEARING_X);
@@ -337,6 +358,414 @@ static int pgf_decode_bitmap(const unsigned char *buf, size_t bufLen,
     return 1;
 }
 
+/* Write one decoded 4-bit coverage bitmap into the white-transparent atlas. */
+static void pgf_atlas_put(OL_PgfFont *f, int ax, int ay, int w, int h,
+                          const unsigned char *px)
+{
+    for (int y = 0; y < h; y++) {
+        unsigned int *dst = f->sheet->pixels +
+            (size_t)(ay + y) * (size_t)f->sheet->realW + (size_t)ax;
+        const unsigned char *src = px + (size_t)y * (size_t)w;
+        for (int x = 0; x < w; x++)
+            dst[x] = ((unsigned int)src[x] * 17u) << 24 | 0x00FFFFFFu;
+    }
+}
+
+/* ----------------------------------------------------------------------
+ * Shadow glyphs
+ *
+ * A character record's first 14 bits double as the byte offset from the
+ * record start to its shadow glyph.  The shadow record starts with another
+ * 14-bit size, followed by 7-bit w/h/left/top and 6 flags, then the same
+ * nibble RLE stream as a normal bitmap.  `shadowMap[shadowID]` names the
+ * character that owns the shared shadow bitmap.
+ * ------------------------------------------------------------------- */
+
+static int pgf_lookup_v(FILE *fp, int code, int firstGlyph, int cmLen,
+                        unsigned long long cmOff, int cmBpe,
+                        unsigned long long cpOff, int cpBpe, int cpLen,
+                        unsigned long long glyphOff,
+                        unsigned long long fileSize, unsigned int *v,
+                        unsigned long long *recOffOut)
+{
+    unsigned int gi = 0, ptr = 0;
+    unsigned long long recOff;
+    long mi;
+
+    if (code < firstGlyph)
+        return 0;
+    mi = (long)code - (long)firstGlyph;
+    if (mi >= cmLen)
+        return 0;
+    if (!pgf_read_bits_at(fp, cmOff,
+                          (unsigned long long)mi * (unsigned long long)cmBpe,
+                          cmBpe, &gi))
+        return 0;
+    if (gi == 0xFFFFu || gi >= (unsigned int)cpLen)
+        return 0;
+    if (!pgf_read_bits_at(fp, cpOff,
+                          (unsigned long long)gi * (unsigned long long)cpBpe,
+                          cpBpe, &ptr))
+        return 0;
+    recOff = glyphOff + (unsigned long long)ptr * 4ull;
+    if (recOff >= fileSize)
+        return 0;
+    if (!pgf_read_bits_at(fp, recOff, 0, 14, v))
+        return 0;
+    *recOffOut = recOff;
+    return 1;
+}
+
+/* Read one shadow glyph header.  Returns 0 when the record is unusable. */
+static int pgf_read_shadow(FILE *fp, unsigned long long srcRecOff,
+                           unsigned int v, PGFCell *sh)
+{
+    unsigned long long bit;
+    unsigned int w, h, left, top, flags;
+
+    /* v == 0 would point back at the char header, not a shadow record. */
+    if (v == 0)
+        return 0;
+
+    bit = srcRecOff * 8ull + (unsigned long long)v * 8ull + 14ull;
+    if (!pgf_read_bits_at(fp, 0, bit, 7, &w) ||
+        !pgf_read_bits_at(fp, 0, bit + 7, 7, &h) ||
+        !pgf_read_bits_at(fp, 0, bit + 14, 7, &left) ||
+        !pgf_read_bits_at(fp, 0, bit + 21, 7, &top) ||
+        !pgf_read_bits_at(fp, 0, bit + 28, 6, &flags))
+        return 0;
+
+    sh->w = (int)w;
+    sh->h = (int)h;
+    sh->left7 = pgf_sign7(left);
+    sh->topB = pgf_sign7(top);
+    sh->vertical = ((flags & PGF_BMP_MASK) == PGF_BMP_V_ROWS);
+    sh->hasBitmap = ((flags & PGF_BMP_MASK) == PGF_BMP_H_ROWS ||
+                     (flags & PGF_BMP_MASK) == PGF_BMP_V_ROWS) &&
+                    sh->w > 0 && sh->h > 0;
+    /* The shadow header is 48 bits long and byte aligned. */
+    sh->bitmapByte = 6u;
+    sh->recordOff = srcRecOff + (unsigned long long)v;
+    sh->shadowBitmapOff = sh->recordOff + 6ull;
+    return 1;
+}
+
+/* ----------------------------------------------------------------------
+ * OneLua text height
+ *
+ * OneLua's `screen.textheight` returns font+0x1c.  The PGF loader fills
+ * that field while estimating the 512x512 atlas layout: it first runs a
+ * rough placement pass, then, when the estimated height fits, runs the
+ * real placement pass and keeps the last row height.  When the estimate
+ * does not fit it leaves the tallest placed glyph instead.  Mirror both
+ * branches over the whole char-pointer table, not just printable ASCII.
+ * ------------------------------------------------------------------- */
+
+typedef struct {
+    unsigned char w;
+    unsigned char h;
+    unsigned char flags;
+} PGFHeightGlyph;
+
+typedef struct {
+    FILE *fp;
+    unsigned char *buf;
+    unsigned long long off;
+    size_t len;
+} PGFHeightReader;
+
+#define PGF_HEIGHT_CACHE (64u * 1024u)
+
+static int pgf_height_dims(const unsigned char *rec, size_t recLen,
+                           PGFHeightGlyph *g, unsigned int *shadowID)
+{
+    PGFBits b;
+
+    if (recLen < 6)
+        return 0;
+
+    b.data = rec;
+    b.nbits = recLen * 8u;
+    b.pos = 14;
+    b.ok = 1;
+
+    g->w = (unsigned char)pgf_bits(&b, 7);
+    g->h = (unsigned char)pgf_bits(&b, 7);
+    (void)pgf_bits(&b, 7);            /* left bearing */
+    (void)pgf_bits(&b, 7);            /* top bearing  */
+    g->flags = (unsigned char)pgf_bits(&b, 6);
+
+    if (shadowID) {
+        /* The 9-bit shadow id only exists when the record carries the
+         * advance metric flag.  Otherwise it is implicitly absent. */
+        if (g->flags & PGF_METRIC_ADVANCE) {
+            (void)pgf_bits(&b, 2);    /* shadow flags */
+            (void)pgf_bits(&b, 2);
+            (void)pgf_bits(&b, 3);
+            *shadowID = pgf_bits(&b, 9);
+        } else {
+            *shadowID = 0xFFFFu;
+        }
+    }
+    return b.ok;
+}
+
+/* Read a glyph header through a small sliding window.  The char pointer
+ * table is mostly ascending, so the main scan needs one file read per
+ * cache window instead of one per glyph. */
+static int pgf_height_read(PGFHeightReader *r, unsigned long long off,
+                           PGFHeightGlyph *g, unsigned int *shadowID)
+{
+    unsigned char tmp[8];
+    size_t need = shadowID ? 8u : 6u;
+
+    if (off >= r->off && off + need <= r->off + r->len) {
+        memcpy(tmp, r->buf + (size_t)(off - r->off), need);
+    } else {
+        if (!pgf_seek(r->fp, off))
+            return 0;
+        r->off = off;
+        r->len = fread(r->buf, 1, PGF_HEIGHT_CACHE, r->fp);
+        if (r->len < need)
+            return 0;
+        memcpy(tmp, r->buf, need);
+    }
+    memset(tmp + need, 0, sizeof(tmp) - need);
+    return pgf_height_dims(tmp, need, g, shadowID);
+}
+
+static int pgf_height_placeable(unsigned int flags)
+{
+    return ((flags & 1u) != 0u) != (((flags >> 1) & 1u) != 0u);
+}
+
+static int pgf_sim_height(FILE *fp,
+                          unsigned long long cmOff, int cmLen, int cmBpe,
+                          unsigned long long cpOff, int cpLen, int cpBpe,
+                          unsigned long long glyphOff,
+                          unsigned long long fileSize, int firstGlyph,
+                          const unsigned short *shadowMap, int shadowLen)
+{
+    PGFHeightGlyph *mainRecs = NULL;
+    PGFHeightGlyph *shadowRecs = NULL;
+    unsigned int *shadowIDs = NULL;
+    unsigned char *shadowSeen = NULL;
+    unsigned char *cpBuf = NULL;
+    unsigned char *cache = NULL;
+    PGFHeightReader reader;
+    size_t cpBytes;
+    int penX, rowY, rowH, preH, estimate;
+    int result = 0;
+    int i;
+
+    if (cpLen <= 0 || cpLen > 65536 || shadowLen < 0 || shadowLen > 65536)
+        return 0;
+
+    cpBytes = (size_t)(((unsigned long long)cpLen *
+                        (unsigned long long)cpBpe + 31ull) / 32ull) * 4u;
+
+    mainRecs = (PGFHeightGlyph *)calloc((size_t)cpLen, sizeof(*mainRecs));
+    shadowIDs = (unsigned int *)calloc((size_t)cpLen, sizeof(*shadowIDs));
+    cpBuf = (unsigned char *)malloc(cpBytes);
+    cache = (unsigned char *)malloc(PGF_HEIGHT_CACHE);
+    if (shadowLen > 0) {
+        shadowRecs = (PGFHeightGlyph *)calloc((size_t)shadowLen,
+                                              sizeof(*shadowRecs));
+        shadowSeen = (unsigned char *)calloc((size_t)shadowLen, 1);
+    }
+    if (!mainRecs || !shadowIDs || !cpBuf || !cache ||
+        (shadowLen > 0 && (!shadowRecs || !shadowSeen)))
+        goto done;
+
+    if (pgf_read_some_at(fp, cpOff, cpBuf, cpBytes) != cpBytes)
+        goto done;
+
+    reader.fp = fp;
+    reader.buf = cache;
+    reader.off = 0;
+    reader.len = 0;
+
+    /* Read every glyph header once.  A failed header becomes an empty,
+     * unplaceable record, matching the decoder's tolerant behaviour. */
+    {
+        PGFBits cp;
+        cp.data = cpBuf;
+        cp.nbits = cpBytes * 8u;
+        cp.pos = 0;
+        cp.ok = 1;
+
+        for (i = 0; i < cpLen; i++) {
+            unsigned int ptr = pgf_bits(&cp, cpBpe);
+            unsigned long long recOff;
+
+            shadowIDs[i] = 0xFFFFu;
+            if (!cp.ok)
+                break;
+            recOff = glyphOff + (unsigned long long)ptr * 4ull;
+            if (recOff >= fileSize)
+                continue;
+            (void)pgf_height_read(&reader, recOff, &mainRecs[i],
+                                  &shadowIDs[i]);
+        }
+    }
+    free(cpBuf);
+    cpBuf = NULL;
+
+    /* Rough pass, mirrors OneLua's loader.  The main scan refreshes its
+     * row-start accumulator only when the running max glyph height grows
+     * (a quirk of the original code); the shadow scan advances rows
+     * normally.  Every reference to a shared shadow is placed again,
+     * because OneLua's shadow records never receive the processed marker
+     * it tests for. */
+    penX = 1;
+    rowY = 1;
+    rowH = 0;
+    preH = 0;
+
+    {
+        int rowBase = 0;
+
+        for (i = 0; i < cpLen; i++) {
+            const PGFHeightGlyph *g = &mainRecs[i];
+
+            if (!pgf_height_placeable(g->flags))
+                continue;
+            if ((int)g->h > preH) {
+                rowBase = rowY + rowH;
+                preH = (int)g->h;
+            }
+            if (512 < penX + (int)g->w) {
+                rowBase++;
+                rowY = rowBase;
+                penX = (int)g->w + 2;
+                rowH = 0;
+            } else {
+                penX += (int)g->w + 1;
+            }
+            if ((int)g->h > rowH)
+                rowH = (int)g->h;
+        }
+    }
+
+    /* Parse each referenced shadow once; identical records are placed
+     * once per referencing main record below. */
+    for (i = 0; i < cpLen; i++) {
+        unsigned int sid = shadowIDs[i];
+        unsigned int code, v = 0;
+        unsigned long long srcOff = 0;
+
+        if (sid >= (unsigned int)shadowLen || shadowSeen[sid])
+            continue;
+        shadowSeen[sid] = 1;
+        code = shadowMap ? shadowMap[sid] : 0xFFFFu;
+        if (pgf_lookup_v(fp, (int)code, firstGlyph, cmLen, cmOff, cmBpe,
+                         cpOff, cpBpe, cpLen, glyphOff, fileSize,
+                         &v, &srcOff)) {
+            (void)pgf_height_read(&reader,
+                                  srcOff + (unsigned long long)v,
+                                  &shadowRecs[sid], NULL);
+        }
+    }
+
+    for (i = 0; i < cpLen; i++) {
+        unsigned int sid = shadowIDs[i];
+        const PGFHeightGlyph *g;
+
+        if (sid >= (unsigned int)shadowLen)
+            continue;
+        g = &shadowRecs[sid];
+        if (!pgf_height_placeable(g->flags))
+            continue;
+        if ((int)g->h > preH)
+            preH = (int)g->h;
+        if (512 < penX + (int)g->w) {
+            rowY = rowY + rowH + 1;
+            penX = (int)g->w + 2;
+            rowH = 0;
+        } else {
+            penX += (int)g->w + 1;
+        }
+        if ((int)g->h > rowH)
+            rowH = (int)g->h;
+    }
+
+    free(shadowIDs);
+    shadowIDs = NULL;
+
+    estimate = rowY + rowH + 1;
+    result = preH;
+
+    /* Real pass: only runs when the estimate fits in the 512x512 atlas.
+     * Its row tracking is intentionally not identical to the rough pass;
+     * skipped records still contribute their height, as in OneLua. */
+    if (estimate <= 512) {
+        int px = 1, py = 1, rh = 0;
+        int aborted = 0;
+
+        for (i = 0; i < cpLen && !aborted; i++) {
+            const PGFHeightGlyph *g = &mainRecs[i];
+            int oldY = py;
+
+            if (g->w > 0 && g->h > 0 && pgf_height_placeable(g->flags)) {
+                if (512 < px + (int)g->w + 1) {
+                    px = 1;
+                    py += rh + 1;
+                }
+                if (512 < py + (int)g->h + 1) {
+                    px = 1;
+                    py = 1;
+                }
+                px += (int)g->w + 1;
+            }
+            if (py < oldY) {
+                aborted = 1;
+                break;
+            }
+            if (py > oldY)
+                rh = (int)g->h;
+            else if (rh < (int)g->h)
+                rh = (int)g->h;
+        }
+
+        for (i = 0; i < shadowLen && !aborted; i++) {
+            const PGFHeightGlyph *g = &shadowRecs[i];
+            int oldY = py;
+
+            if (g->w > 0 && g->h > 0 && pgf_height_placeable(g->flags)) {
+                if (512 < px + (int)g->w + 1) {
+                    px = 1;
+                    py += rh + 1;
+                }
+                if (512 < py + (int)g->h + 1) {
+                    px = 1;
+                    py = 1;
+                }
+                px += (int)g->w + 1;
+            }
+            if (py < oldY) {
+                aborted = 1;
+                break;
+            }
+            if (py > oldY)
+                rh = (int)g->h;
+            else if (rh < (int)g->h)
+                rh = (int)g->h;
+        }
+
+        if (!aborted)
+            result = rh;
+    }
+
+done:
+    free(mainRecs);
+    free(shadowIDs);
+    free(shadowRecs);
+    free(shadowSeen);
+    free(cpBuf);
+    free(cache);
+    return result;
+}
+
 /* ----------------------------------------------------------------------
  * Loading
  * ------------------------------------------------------------------- */
@@ -352,13 +781,17 @@ OL_PgfFont *pgf_load(const char *path)
     PGFCell *cells = NULL;
     unsigned char *raw = NULL;
     unsigned char *px = NULL;
+    unsigned short *shadowMap = NULL;
 
     unsigned long long fileSize = 0, glyphOff;
     unsigned long long cmOff, cpOff;
     int cmLen, cpLen, cmBpe, cpBpe, shadowLen, shadowBpe;
     int dimLen, xLen, yLen, advLen;
     int firstGlyph, lastGlyph;
+    int textHeight = 0;
     int maxH = 0, maxW = 0, maxAdv = 0;
+    int maxShadowH = 0, maxShadowW = 0, shadowCount = 0;
+    int shadowScale = 64;
     int inkTop = 0, inkBottom = 0;
     int atlasH = 0;
 
@@ -439,6 +872,39 @@ OL_PgfFont *pgf_load(const char *path)
         !pgf_table_read(fp, &advT, advLen))
         goto fail;
 
+    {
+        int rawScale = pgf_i32(hdr + PGF_O_SHADOW_SCALE) & 0xFF;
+        shadowScale = rawScale > 0 ? rawScale : 64;
+    }
+
+    if (shadowLen > 0 && shadowBpe > 0) {
+        unsigned long long shadowOff =
+            (unsigned long long)PGF_HDR_SIZE +
+            ((unsigned long long)dimLen + (unsigned long long)xLen +
+             (unsigned long long)yLen + (unsigned long long)advLen) * 8ull;
+
+        shadowMap = (unsigned short *)calloc((size_t)shadowLen,
+                                             sizeof(*shadowMap));
+        if (!shadowMap)
+            goto fail;
+        for (int i = 0; i < shadowLen; i++) {
+            unsigned int code = 0;
+            if (!pgf_read_bits_at(fp, shadowOff,
+                                  (unsigned long long)i *
+                                      (unsigned long long)shadowBpe,
+                                  shadowBpe, &code))
+                goto fail;
+            shadowMap[i] = (unsigned short)code;
+        }
+    }
+
+    /* OneLua's screen.textheight reports a layout value computed while
+     * loading, not the visible ink span.  Reproduce its 512x512 placement
+     * passes over the whole glyph table. */
+    textHeight = pgf_sim_height(fp, cmOff, cmLen, cmBpe, cpOff, cpLen, cpBpe,
+                                glyphOff, fileSize, firstGlyph, shadowMap,
+                                shadowLen);
+
     cells = (PGFCell *)calloc(PGF_COUNT, sizeof(*cells));
     if (!cells)
         goto fail;
@@ -492,15 +958,63 @@ OL_PgfFont *pgf_load(const char *path)
             maxAdv = c->adv;
     }
 
-    if (maxH < 1 || maxW < 1 || maxW > PGF_ATLAS_W)
+    /* Pass 1b: locate each character's shadow glyph.  Shadows are shared
+     * through `shadowMap`; the owning character record stores the bitmap. */
+    if (shadowMap) {
+        for (int i = 0; i < PGF_COUNT; i++) {
+            PGFCell *c = &cells[i];
+            PGFCell sh;
+            unsigned int sid, srcCode, v = 0;
+            unsigned long long srcRecOff = 0;
+
+            if (c->recordOff == 0)
+                continue;
+            sid = c->shadowID;
+            if (sid >= (unsigned int)shadowLen)
+                continue;
+            srcCode = shadowMap[sid];
+            if (srcCode >= PGF_FIRST && srcCode <= PGF_LAST &&
+                cells[srcCode - PGF_FIRST].recordOff != 0) {
+                srcRecOff = cells[srcCode - PGF_FIRST].recordOff;
+                v = cells[srcCode - PGF_FIRST].size14;
+            } else if (!pgf_lookup_v(fp, (int)srcCode, firstGlyph, cmLen,
+                                     cmOff, cmBpe, cpOff, cpBpe, cpLen,
+                                     glyphOff, fileSize, &v, &srcRecOff)) {
+                continue;
+            }
+
+            memset(&sh, 0, sizeof(sh));
+            if (!pgf_read_shadow(fp, srcRecOff, v, &sh))
+                continue;
+
+            c->shadowW = sh.w;
+            c->shadowH = sh.h;
+            c->shadowLeft7 = sh.left7;
+            c->shadowTop7 = sh.topB;
+            c->shadowVertical = sh.vertical;
+            c->shadowHasBitmap = sh.hasBitmap;
+            c->shadowBitmapOff = sh.shadowBitmapOff;
+            c->shadowAtlasX = -1;
+            c->shadowAtlasY = -1;
+            if (sh.hasBitmap) {
+                shadowCount++;
+                if (sh.w > maxShadowW) maxShadowW = sh.w;
+                if (sh.h > maxShadowH) maxShadowH = sh.h;
+            }
+        }
+    }
+
+    if (maxH < 1 || maxW < 1 || maxW + 2 > PGF_ATLAS_W)
         goto fail;
 
     /*
      * Pack cells into rows of maxH.  Packing against the tallest glyph
      * keeps the atlas small without breaking the per-glyph cell size.
+     * Every bitmap gets a one-pixel transparent border so bilinear
+     * sampling at a glyph edge never pulls in a neighbouring glyph.
      */
     {
-        int ax = 0, ay = 0;
+        int ax = 1, ay = 1;
 
         for (int i = 0; i < PGF_COUNT; i++) {
             PGFCell *c = &cells[i];
@@ -509,17 +1023,41 @@ OL_PgfFont *pgf_load(const char *path)
             c->atlasY = -1;
             if (!c->hasBitmap)
                 continue;
-            if (ax + c->w > PGF_ATLAS_W) {
-                ax = 0;
-                ay += maxH;
+            if (ax + c->w + 1 > PGF_ATLAS_W) {
+                ax = 1;
+                ay += maxH + 2;
             }
-            if (ay + c->h > PGF_ATLAS_MAX_H)
+            if (ay + c->h + 1 > PGF_ATLAS_MAX_H)
                 goto fail;
             c->atlasX = ax;
             c->atlasY = ay;
-            ax += c->w + 1;
-            if (ay + c->h > atlasH)
-                atlasH = ay + c->h;
+            ax += c->w + 2;
+            if (ay + c->h + 1 > atlasH)
+                atlasH = ay + c->h + 1;
+        }
+
+        /* Shadow cells go into their own rows after the normal glyphs so
+         * their larger (oversampled) bitmaps do not waste normal row space. */
+        if (shadowCount > 0) {
+            ax = 1;
+            ay += maxH + 2;
+            for (int i = 0; i < PGF_COUNT; i++) {
+                PGFCell *c = &cells[i];
+
+                if (!c->shadowHasBitmap)
+                    continue;
+                if (ax + c->shadowW + 1 > PGF_ATLAS_W) {
+                    ax = 1;
+                    ay += maxShadowH + 2;
+                }
+                if (ay + c->shadowH + 1 > PGF_ATLAS_MAX_H)
+                    goto fail;
+                c->shadowAtlasX = ax;
+                c->shadowAtlasY = ay;
+                ax += c->shadowW + 2;
+                if (ay + c->shadowH + 1 > atlasH)
+                    atlasH = ay + c->shadowH + 1;
+            }
         }
     }
     if (atlasH < 1)
@@ -533,8 +1071,19 @@ OL_PgfFont *pgf_load(const char *path)
     if (!f->sheet)
         goto fail;
 
-    raw = (unsigned char *)malloc((size_t)maxW * (size_t)maxH + 2u);
-    px  = (unsigned char *)malloc((size_t)maxW * (size_t)maxH);
+    /* intraFont's palette stores every coverage level as white with the
+     * coverage in alpha, including the fully transparent entry.  That
+     * matters because the GE interpolates RGB and alpha separately before
+     * the blend: padding left black would darken filtered glyph edges by
+     * an extra alpha factor.  Keep the whole atlas white-transparent so
+     * bilinear samples bleed into white, exactly like the CLUT does. */
+    for (size_t i = 0; i < (size_t)f->sheet->realW * (size_t)f->sheet->realH; i++)
+        f->sheet->pixels[i] = 0x00FFFFFFu;
+
+    raw = (unsigned char *)malloc((size_t)(maxW > maxShadowW ? maxW : maxShadowW) *
+                                  (size_t)(maxH > maxShadowH ? maxH : maxShadowH) + 2u);
+    px  = (unsigned char *)malloc((size_t)(maxW > maxShadowW ? maxW : maxShadowW) *
+                                  (size_t)(maxH > maxShadowH ? maxH : maxShadowH));
     if (!raw || !px)
         goto fail;
 
@@ -558,29 +1107,48 @@ OL_PgfFont *pgf_load(const char *path)
         if (!pgf_decode_bitmap(raw, bytes + 1u, c, px))
             continue;
 
-        for (int y = 0; y < c->h; y++) {
-            unsigned int *dst = f->sheet->pixels +
-                (size_t)(c->atlasY + y) * (size_t)f->sheet->realW +
-                (size_t)c->atlasX;
-            const unsigned char *src = px + (size_t)y * (size_t)c->w;
-            for (int x = 0; x < c->w; x++)
-                dst[x] = ((unsigned int)src[x] * 17u) << 24 | 0x00FFFFFFu;
-        }
+        pgf_atlas_put(f, c->atlasX, c->atlasY, c->w, c->h, px);
+    }
+
+    /* Pass 3: decode shadow bitmaps into their own atlas cells. */
+    for (int i = 0; i < PGF_COUNT; i++) {
+        PGFCell *c = &cells[i];
+        PGFCell sc;
+        size_t bytes, got;
+
+        if (!c->shadowHasBitmap)
+            continue;
+        memset(&sc, 0, sizeof(sc));
+        sc.w = c->shadowW;
+        sc.h = c->shadowH;
+        sc.vertical = c->shadowVertical;
+        bytes = (size_t)sc.w * (size_t)sc.h;
+
+        got = pgf_read_some_at(fp, c->shadowBitmapOff, raw, bytes + 1u);
+        if (got == 0)
+            continue;
+        if (got < bytes + 1u)
+            memset(raw + got, 0, bytes + 1u - got);
+        memset(px, 0, bytes);
+
+        if (!pgf_decode_bitmap(raw, bytes + 1u, &sc, px))
+            continue;
+        pgf_atlas_put(f, c->shadowAtlasX, c->shadowAtlasY, sc.w, sc.h, px);
     }
 
     /* Vertical metrics.
      *
-     * OneLua's `screen.textheight(font)` reports the font's ink span and
-     * ignores the size argument.  The PGF header's vertical metrics do not
-     * reproduce that value (notably for fonts with degenerate adjust
-     * tables), so derive it from the glyph data: the tallest bitmap top
-     * above the baseline minus the lowest bitmap bottom below it. */
+     * `screen.textheight` ignores the size argument and returns the value
+     * OneLua's PGF loader leaves at font+0x1c (see pgf_sim_height).  Keep
+     * the other vertical metrics independent: text drawing still anchors
+     * on the ascender and the atlas cell height still comes from the
+     * header. */
     {
         int baseY = pgf_i32(hdr + PGF_O_MAX_BASE_Y);
         int desc  = pgf_i32(hdr + PGF_O_MAX_DESCENDER);
         int lineH  = (baseY - desc + 63) >> 6;
         int cellW  = (maxAdv + 63) >> 6;
-        int height = inkTop - inkBottom;
+        int height = textHeight > 0 ? textHeight : inkTop - inkBottom;
 
         if (height < 1)
             height = maxH;
@@ -620,7 +1188,16 @@ OL_PgfFont *pgf_load(const char *path)
          * text layout accumulates quarter-pixel steps rather than the
          * raw 26.6 value. */
         f->advance[i] = c->adv / 16;
+
+        f->shadowHas[i] = c->shadowHasBitmap;
+        f->shadowAtlasX[i] = c->shadowAtlasX;
+        f->shadowAtlasY[i] = c->shadowAtlasY;
+        f->shadowW[i] = c->shadowHasBitmap ? c->shadowW : 0;
+        f->shadowH[i] = c->shadowHasBitmap ? c->shadowH : 0;
+        f->shadowShiftX[i] = c->shadowLeft7;
+        f->shadowShiftY[i] = c->shadowTop7;
     }
+    f->shadowScale = shadowScale;
 
     f->spaceAdv = cells[0].adv / 16;
     if (f->spaceAdv <= 0)
@@ -629,6 +1206,7 @@ OL_PgfFont *pgf_load(const char *path)
     free(raw);
     free(px);
     free(cells);
+    free(shadowMap);
     pgf_table_free(&dimT);
     pgf_table_free(&xT);
     pgf_table_free(&yT);
@@ -640,6 +1218,7 @@ fail:
     free(raw);
     free(px);
     free(cells);
+    free(shadowMap);
     pgf_table_free(&dimT);
     pgf_table_free(&xT);
     pgf_table_free(&yT);
@@ -685,79 +1264,36 @@ int pgf_textheight(const OL_PgfFont *font)
  * ------------------------------------------------------------------- */
 
 /* intraFont works in quarter-pixel advances: `advance_raw / 16` truncated,
- * then multiplied by 0.25 on use.  We keep the pen in those quarter-pixel
- * units so the truncation happens exactly where OneLua does it.
- *
- * Glyph positions are rounded to the nearest pixel (the GU rasterizes a
- * float sprite by pixel centre), while measured widths truncate. */
-static int pgf_pen_round(int pen)
-{
-    return (pen + 2) >> 2;
-}
-
+ * then multiplied by 0.25 on use.  The pen stays fractional; glyphs are
+ * rasterized at their exact sub-pixel position with bilinear filtering,
+ * which is what OneLua does (and what makes scaled text match its edge
+ * antialiasing and one-pixel alignment). */
 static int pgf_pen_floor(int pen)
 {
     return pen >> 2;
 }
 
-static void pgf_blit_glyph(OL_PgfFont *f, int pen, int yTop, int idx,
-                           unsigned int tint)
+static void pgf_blit_glyph(OL_PgfFont *f, float x, float y, int idx,
+                           unsigned int tint, float scale)
 {
     if (f->glyphW[idx] <= 0 || f->glyphH[idx] <= 0)
         return;
-    gfx_blit(f->sheet,
-             pgf_pen_round(pen) + f->shiftX[idx],
-             yTop + f->baseline - f->shiftY[idx],
-             f->atlasX[idx], f->atlasY[idx],
-             f->glyphW[idx], f->glyphH[idx],
-             255, 0, 0, 0.0f, 1.0f, 1.0f, 0, tint);
-}
-
-/* Scaled blit used by the OneLua `size` argument. (x,y) is already in
- * pixels and includes the glyph bearing. */
-static void pgf_blit_glyph_scaled(OL_PgfFont *f, float x, float y, int idx,
-                                  unsigned int tint, float scale)
-{
-    if (f->glyphW[idx] <= 0 || f->glyphH[idx] <= 0)
-        return;
-    gfx_blit(f->sheet,
-             (int)(x + 0.5f), (int)(y + 0.5f),
-             f->atlasX[idx], f->atlasY[idx],
-             f->glyphW[idx], f->glyphH[idx],
-             255, 0, 0, 0.0f, scale, scale, 0, tint);
+    gfx_blit_text(f->sheet, x, y,
+                  f->atlasX[idx], f->atlasY[idx],
+                  f->glyphW[idx], f->glyphH[idx],
+                  scale, scale, tint);
 }
 
 void pgf_draw_glyph(OL_PgfFont *font, int x, int y, unsigned char c,
                     unsigned int tint)
 {
-    if (!font || !font->sheet || c < PGF_FIRST || c > PGF_LAST)
-        return;
-    pgf_blit_glyph(font, x * 4, y, (int)c - PGF_FIRST, tint);
+    pgf_draw_glyph_scaled(font, x, y, c, tint, 1.0f);
 }
 
 int pgf_draw_text(OL_PgfFont *font, int x, int y, const char *text,
                   unsigned int tint)
 {
-    if (!font || !font->sheet || !text)
-        return x;
-
-    int pen = x * 4;
-    int lineY = y;
-
-    for (size_t i = 0; text[i]; i++) {
-        unsigned char ch = (unsigned char)text[i];
-        if (ch == '\n') {
-            lineY += font->lineH;
-            pen = x * 4;
-        } else if (ch == '\t') {
-            pen += font->spaceAdv * 4;
-        } else if (ch >= PGF_FIRST && ch <= PGF_LAST) {
-            int idx = (int)ch - PGF_FIRST;
-            pgf_blit_glyph(font, pen, lineY, idx, tint);
-            pen += font->advance[idx];
-        }
-    }
-    return pgf_pen_floor(pen);
+    return pgf_draw_text_scaled(font, x, y, text, tint, 1.0f);
 }
 
 /* intraFont stops measuring at the first newline. */
@@ -790,45 +1326,53 @@ void pgf_draw_glyph_scaled(OL_PgfFont *font, int x, int y, unsigned char c,
     float gx = (float)x + (float)font->shiftX[idx] * scale;
     float gy = (float)y + (float)font->baseline -
                (float)font->shiftY[idx] * scale;
-    pgf_blit_glyph_scaled(font, gx, gy, idx, tint, scale);
+    pgf_blit_glyph(font, gx, gy, idx, tint, scale);
 }
 
 /* Pen stays in float pixels; each glyph contributes its truncated quarter-
  * pixel advance scaled by `size`, exactly like intraFont. */
-int pgf_draw_text_scaled(OL_PgfFont *font, int x, int y, const char *text,
-                         unsigned int tint, float scale)
+float pgf_draw_text_scaled_f(OL_PgfFont *font, float x, float y,
+                             const char *text, unsigned int tint,
+                             float scale)
 {
     if (!font || !font->sheet || !text)
         return x;
     if (!(scale > 0.0f))
         scale = 1.0f;
 
-    float pen = (float)x;
-    int lineY = y;
+    float pen = x;
+    float lineY = y;
 
     for (size_t i = 0; text[i]; i++) {
         unsigned char ch = (unsigned char)text[i];
         if (ch == '\n') {
-            lineY += (int)((float)font->lineH * scale + 0.5f);
-            pen = (float)x;
+            lineY += (float)font->lineH * scale;
+            pen = x;
         } else if (ch == '\t') {
             pen += (float)font->spaceAdv * 0.25f * scale;
         } else if (ch >= PGF_FIRST && ch <= PGF_LAST) {
             int idx = (int)ch - PGF_FIRST;
             float gx = pen + (float)font->shiftX[idx] * scale;
-            float gy = (float)lineY + (float)font->baseline -
+            float gy = lineY + (float)font->baseline -
                        (float)font->shiftY[idx] * scale;
-            pgf_blit_glyph_scaled(font, gx, gy, idx, tint, scale);
+            pgf_blit_glyph(font, gx, gy, idx, tint, scale);
             pen += (float)font->advance[idx] * 0.25f * scale;
         }
     }
-    return (int)pen;
+    return pen;
 }
 
-int pgf_textwidth_scaled(OL_PgfFont *font, const char *text, float scale)
+int pgf_draw_text_scaled(OL_PgfFont *font, int x, int y, const char *text,
+                         unsigned int tint, float scale)
+{
+    return (int)pgf_draw_text_scaled_f(font, (float)x, (float)y, text, tint,
+                                       scale);
+}
+
+float pgf_textwidth_scaled_f(OL_PgfFont *font, const char *text, float scale)
 {
     if (!font || !text)
-        return 0;
+        return 0.0f;
     if (!(scale > 0.0f))
         scale = 1.0f;
 
@@ -842,5 +1386,58 @@ int pgf_textwidth_scaled(OL_PgfFont *font, const char *text, float scale)
         else if (ch >= PGF_FIRST && ch <= PGF_LAST)
             pen += (float)font->advance[(int)ch - PGF_FIRST] * 0.25f * scale;
     }
-    return (int)pen;
+    return pen;
+}
+
+int pgf_textwidth_scaled(OL_PgfFont *font, const char *text, float scale)
+{
+    return (int)pgf_textwidth_scaled_f(font, text, scale);
+}
+
+/* Draw the PGF font's own soft shadow glyphs for a string.  intraFont
+ * oversamples them by 64/shadowScale and draws every shadow before any
+ * character, so one call is made as a separate pass before the glyphs. */
+void pgf_draw_shadow_text_scaled_f(OL_PgfFont *font, float x, float y,
+                                   const char *text, unsigned int tint,
+                                   float scale)
+{
+    if (!font || !font->sheet || !text)
+        return;
+    if (!(scale > 0.0f))
+        scale = 1.0f;
+
+    float f = font->shadowScale > 0
+                  ? 64.0f / (float)font->shadowScale
+                  : 1.0f;
+    float pen = x;
+    float lineY = y;
+
+    for (size_t i = 0; text[i]; i++) {
+        unsigned char ch = (unsigned char)text[i];
+        if (ch == '\n') {
+            lineY += (float)font->lineH * scale;
+            pen = x;
+        } else if (ch == '\t') {
+            pen += (float)font->spaceAdv * 0.25f * scale;
+        } else if (ch >= PGF_FIRST && ch <= PGF_LAST) {
+            int idx = (int)ch - PGF_FIRST;
+            if (font->shadowHas[idx]) {
+                float gx = pen + (float)font->shadowShiftX[idx] * scale * f;
+                float gy = lineY + (float)font->baseline -
+                           (float)font->shadowShiftY[idx] * scale * f;
+                gfx_blit_text(font->sheet, gx, gy,
+                              font->shadowAtlasX[idx], font->shadowAtlasY[idx],
+                              font->shadowW[idx], font->shadowH[idx],
+                              scale * f, scale * f, tint);
+            }
+            pen += (float)font->advance[idx] * 0.25f * scale;
+        }
+    }
+}
+
+void pgf_draw_shadow_text_scaled(OL_PgfFont *font, int x, int y,
+                                 const char *text, unsigned int tint,
+                                 float scale)
+{
+    pgf_draw_shadow_text_scaled_f(font, (float)x, (float)y, text, tint, scale);
 }

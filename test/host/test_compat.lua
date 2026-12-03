@@ -86,8 +86,8 @@ check(font.cell(f) == 6 and select(2, font.cell(f)) == 18,
 -- font-first form
 check(screen.textwidth(f, "AB", 1.0) == 12, "textwidth(font, text, 1.0)")
 check(screen.textwidth(f, "AB", 0.5) == 6,  "textwidth(font, text, 0.5)")
-check(screen.textheight(f, 1.0) == 8, "textheight(font, 1.0) is the ink span")
-check(screen.textheight(f, 0.5) == 8, "textheight(font, 0.5) ignores size")
+check(screen.textheight(f, 1.0) == 4, "textheight(font, 1.0) is the loader row height")
+check(screen.textheight(f, 0.5) == 4, "textheight(font, 0.5) ignores size")
 
 local ex = screen.print(f, 10, 20, "AB", 1.0, color.white, color.black, __ALEFT)
 check(ex == 22, "print(font, x, y, text, size, color, shadow, align)")
@@ -101,7 +101,7 @@ check(type(screen.print(f, 10, 20, "AB", 0.5, color.white, color.black,
 -- text-first form uses the default font, with a size argument
 font.setdefault(f)
 check(screen.textwidth("AB", 0.5) == 6, "textwidth(text, size) uses default")
-check(screen.textheight(0.5) == 8, "textheight(size) ignores size, uses default")
+check(screen.textheight(0.5) == 4, "textheight(size) ignores size, uses default")
 check(type(screen.print(10, 20, "AB", 0.5, color.white, color.black,
                         __ALEFT)) == "number",
       "print(x, y, text, size, color, shadow, align)")

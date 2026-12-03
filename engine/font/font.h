@@ -47,8 +47,8 @@ int font_nchars(int h);
 int font_cellw(int h);
 int font_cellh(int h);
 
-/** Text height for `screen.textheight(font)` (OneLua-compatible ink span,
- *  independent of the requested text size). */
+/** Text height for `screen.textheight(font)` (the value OneLua's loader
+ *  computes, independent of the requested text size and of the visible ink). */
 int font_textheight(int h);
 
 /** Draw one glyph (ASCII 0x20..0x7E) at scene coords (dx,dy).
@@ -72,11 +72,35 @@ int font_draw_text(int h, int x0, int y0, const char *text, unsigned int tint);
 int font_draw_text_scaled(int h, int x0, int y0, const char *text,
                           unsigned int tint, float scale);
 
+/** Float-origin variant of font_draw_text_scaled.  PGF fonts keep the
+ *  sub-pixel origin (OneLua alignment uses the unfloored width); atlas
+ *  fonts truncate to the legacy integer behaviour. */
+float font_draw_text_scaled_f(int h, float x0, float y0, const char *text,
+                              unsigned int tint, float scale);
+
+/** 1 when the handle is a PGF font with baked shadow glyphs. */
+int font_is_pgf(int h);
+
+/** Draw the PGF font's baked shadow glyphs for a string.  Only PGF handles
+ *  produce output; call before font_draw_text_scaled so all shadows stay
+ *  behind the characters.  Non-PGF callers use the legacy offset copy. */
+void font_draw_shadow_text_scaled(int h, int x0, int y0, const char *text,
+                                  unsigned int tint, float scale);
+
+/** Float-origin variant of font_draw_shadow_text_scaled. */
+void font_draw_shadow_text_scaled_f(int h, float x0, float y0,
+                                    const char *text, unsigned int tint,
+                                    float scale);
+
 /** Pixel width of a string (each cell advances by cellW). */
 int font_textwidth(const char *text, int h);
 
 /** Scaled variant of font_textwidth. */
 int font_textwidth_scaled(const char *text, int h, float scale);
+
+/** Unfloored scaled width.  PGF fonts return the exact float advance;
+ *  atlas fonts keep the legacy truncated integer width. */
+float font_textwidth_scaled_f(const char *text, int h, float scale);
 
 /** Release a font handle and free its VRAM sheet. */
 void font_free(int h);

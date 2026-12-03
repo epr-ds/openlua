@@ -108,9 +108,11 @@ ASCII (`0x20`..`0x7E`) 4-bit coverage bitmaps with a bounds-checked LSB-first
 bit reader, packs those bitmaps into a <=512 px atlas, and expands them to
 white ABGR with alpha. Advances and horizontal bearings remain 26.6
 fixed-point internally, so PGF text is proportionally spaced. `screen.textheight`
-returns the ink-box span derived from the glyph data and ignores the size
+returns the line height computed by the loader's finalize simulation (the value
+OneLua stores in its font struct, not the visible ink span) and ignores the size
 argument; the vertical anchor is `0.7 * maxAscender`, mirroring OneLua's default
-text size. No PGF file is bundled: the demo uses `flash0:/font/ltn0.pgf`.
+text size. PGF shadow maps are parsed alongside the glyphs and the baked shadow
+bitmaps are drawn in a first pass, matching intraFont. No PGF file is bundled: the demo uses `flash0:/font/ltn0.pgf`.
 
 The PNG and SFont loaders decode the source image and repack its glyphs into a
 texture atlas no wider than 512 px on first draw. The PSP GE cannot address

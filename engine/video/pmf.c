@@ -145,6 +145,7 @@ static SceInt32 pmf_ring_callback(void *data, SceInt32 packets, void *param)
 static void pmf_restore_display(PmfPlayer *p)
 {
     if (p->display_saved) {
+        gfx_flush();   /* no queued GE work while the display buffer changes */
         sceDisplaySetFrameBuf(p->old_fb, p->old_width, p->old_format,
                               PSP_DISPLAY_SETBUF_NEXTFRAME);
         sceDisplayWaitVblankStart();
@@ -209,6 +210,7 @@ static int pmf_present(PmfPlayer *p)
 {
     void *back = p->fb[p->fb_index];
 
+    gfx_flush();   /* the GE must not draw into a buffer we write directly */
     {
         unsigned int *dst = (unsigned int *)back;
         sceKernelDcacheInvalidateRange(p->video_buf,
@@ -443,6 +445,7 @@ static const char *pmf_play(lua_State *L, const char *path, int x, int y)
                               PSP_DISPLAY_SETBUF_IMMEDIATE) == 0)
         p.display_saved = 1;
 
+    gfx_flush();   /* drain the game's pending list before taking the display */
     memset(p.fb[0], 0, PMF_BUF_WIDTH * PMF_SCR_H * 4);
     memset(p.fb[1], 0, PMF_BUF_WIDTH * PMF_SCR_H * 4);
     p.fb_index = 0;

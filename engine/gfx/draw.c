@@ -17,22 +17,12 @@ typedef struct VertC {
     short x, y, z;
 } VertC;
 
-static void v_begin(void)
+static int v_begin(size_t bytes)
 {
-    if (!gfx_gu_started())
-        return;
-    sceGuStart(GU_DIRECT, gfx_list());
+    if (!gfx_raw_begin(bytes))
+        return 0;
     sceGuDisable(GU_TEXTURE_2D);
-    sceGuShadeModel(GU_FLAT);
-}
-
-static void v_end(void)
-{
-    if (!gfx_gu_started())
-        return;
-    sceGuShadeModel(GU_SMOOTH);
-    sceGuFinish();
-    sceGuSync(0, 0);
+    return 1;
 }
 
 static VertC *alloc_verts(int n)
@@ -56,47 +46,47 @@ static void set_vert(VertC *v, int x, int y, unsigned int color)
 
 void ol_draw_line(int x1, int y1, int x2, int y2, unsigned int color)
 {
-    v_begin();
-    if (!gfx_gu_started())
+    if (!v_begin(256))
         return;
     VertC *v = alloc_verts(2);
+    if (!v)
+        return;
     set_vert(&v[0], x1, y1, color);
     set_vert(&v[1], x2, y2, color);
     sceGuDrawArray(GU_LINES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, 0, v);
-    v_end();
 }
 
 void ol_draw_rect(int x, int y, int w, int h, unsigned int color)
 {
     if (w <= 0 || h <= 0)
         return;
-    v_begin();
-    if (!gfx_gu_started())
+    if (!v_begin(256))
         return;
     VertC *v = alloc_verts(5);
+    if (!v)
+        return;
     set_vert(&v[0], x, y, color);
     set_vert(&v[1], x + w, y, color);
     set_vert(&v[2], x + w, y + h, color);
     set_vert(&v[3], x, y + h, color);
     set_vert(&v[4], x, y, color);
     sceGuDrawArray(GU_LINE_STRIP, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 5, 0, v);
-    v_end();
 }
 
 void ol_fill_rect(int x, int y, int w, int h, unsigned int color)
 {
     if (w <= 0 || h <= 0)
         return;
-    v_begin();
-    if (!gfx_gu_started())
+    if (!v_begin(256))
         return;
     VertC *v = alloc_verts(4);
+    if (!v)
+        return;
     set_vert(&v[0], x, y, color);
     set_vert(&v[1], x + w, y, color);
     set_vert(&v[2], x + w, y + h, color);
     set_vert(&v[3], x, y + h, color);
     sceGuDrawArray(GU_TRIANGLE_FAN, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, 0, v);
-    v_end();
 }
 
 static void draw_circle_impl(int x, int y, int radius, unsigned int color,
@@ -104,11 +94,14 @@ static void draw_circle_impl(int x, int y, int radius, unsigned int color,
 {
     if (radius <= 0 || sections < 3)
         return;
-    v_begin();
-    if (!gfx_gu_started())
+    /* Filled circles need the centre plus `sections + 1` arc vertices
+     * (the closing vertex duplicates angle 0); outlines need one less. */
+    int verts = filled ? sections + 2 : sections + 1;
+    if (!v_begin(sizeof(VertC) * (size_t)verts + 256u))
         return;
-    int n = sections + (filled ? 1 : 1);
-    VertC *v = alloc_verts(filled ? n : n + 1);
+    VertC *v = alloc_verts(verts);
+    if (!v)
+        return;
     int i;
     if (filled) {
         set_vert(&v[0], x, y, color);
@@ -128,7 +121,6 @@ static void draw_circle_impl(int x, int y, int radius, unsigned int color,
         sceGuDrawArray(GU_LINE_STRIP, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D,
                        sections + 1, 0, v);
     }
-    v_end();
 }
 
 void ol_draw_circle(int x, int y, int radius, unsigned int color, int sections)
@@ -160,14 +152,14 @@ void ol_grad_rect(int x, int y, int w, int h,
     if (((tl | tr | br | bl) & 0xFF000000u) == 0)
         return; /* fully transparent */
 
-    if (!gfx_gu_started())
+    if (!gfx_raw_begin(256))
         return;
 
-    sceGuStart(GU_DIRECT, gfx_list());
     sceGuDisable(GU_TEXTURE_2D);
-    sceGuShadeModel(GU_SMOOTH);
 
     VertC *v = alloc_verts(4);
+    if (!v)
+        return;
     v[0].color = tl; v[0].x = (short)x;         v[0].y = (short)y;         v[0].z = 0;
     v[1].color = tr; v[1].x = (short)(x + w);   v[1].y = (short)y;         v[1].z = 0;
     v[2].color = br; v[2].x = (short)(x + w);   v[2].y = (short)(y + h);   v[2].z = 0;
@@ -175,10 +167,6 @@ void ol_grad_rect(int x, int y, int w, int h,
 
     sceGuDrawArray(GU_TRIANGLE_FAN,
                    GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, 0, v);
-
-    sceGuShadeModel(GU_FLAT);
-    sceGuFinish();
-    sceGuSync(0, 0);
 }
 
 /* Forward declarations for luaL_Reg array */

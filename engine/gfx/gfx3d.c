@@ -127,6 +127,7 @@ void gfx3d_begin(void)
     active = 1;
     mode2d = 0;
 
+    gfx_flush();   /* drain any queued 2D draws before reusing the list */
     sceGuStart(GU_DIRECT, gfx_list());
     set_3d_state();
     apply_camera();
@@ -154,6 +155,7 @@ void gfx3d_mode2d(int on)
     mode2d = on ? 1 : 0;
     if (!mode2d)
         active = 1;
+    gfx_flush();   /* preserve frame order around raw 3D state changes */
     sceGuStart(GU_DIRECT, gfx_list());
     if (mode2d)
         set_2d_state();
@@ -172,6 +174,7 @@ void gfx3d_finish(void)
 
     active = 0;
     mode2d = 0;
+    gfx_flush();   /* finish pending 2D work before restoring 2D defaults */
     sceGuStart(GU_DIRECT, gfx_list());
     /* Restore the exact 2D defaults used by gfx_init. */
     set_2d_state();
@@ -237,6 +240,7 @@ void gfx3d_draw_batch(const OL_3DVertex *vertices, int count,
     if (!active)
         return;
 
+    gfx_flush();   /* 3D batches own a raw list */
     sceGuStart(GU_DIRECT, gfx_list());
     set_3d_state();
     apply_camera();

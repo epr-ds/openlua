@@ -418,6 +418,7 @@ static int ensure_sheet(int h)
 
     g_fonts[i].sheet = s;
     stbi_image_free(rgba);
+    gfx_cache_note();   /* defer the atlas writeback to the next draw */
     return 1;
 
 fail:

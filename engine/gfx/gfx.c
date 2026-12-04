@@ -20,8 +20,16 @@
 #define SCR_WIDTH 480
 #define SCR_HEIGHT 272
 
-static unsigned int __attribute__((aligned(16))) gu_list[0x40000 / 4];
+#define GU_LIST_BYTES 0x40000u
+#define GU_LIST_HEADROOM 4096u
+
+static unsigned int __attribute__((aligned(16))) gu_list[GU_LIST_BYTES / 4];
 static int gu_started = 0;
+static int list_open = 0;
+static size_t list_used = 0;
+static int queued_draws = 0;         /* draws appended since the list opened */
+static int tex_cache_clean = 0;      /* no CPU pixel writes pending writeback */
+static OL_Surface *text_tex = NULL;  /* surface whose text state is current  */
 static unsigned int clear_color = 0xFF000000;
 static void *vram_fb[2] = { NULL, NULL };
 
@@ -49,10 +57,75 @@ static int next_pow2(int v)
     return p;
 }
 
-static void flush_gu(void)
+/* Finish the pending display list and wait for the GE to drain.  Draws are
+ * appended to one list per frame; only frame boundaries, raw GE users and
+ * texture teardown need this sync. */
+static void finish_list(void)
 {
+    if (!list_open)
+        return;
     sceGuFinish();
     sceGuSync(0, 0);
+    list_open = 0;
+    list_used = 0;
+    queued_draws = 0;
+    text_tex = NULL;
+}
+
+void gfx_flush(void)
+{
+    finish_list();
+    text_tex = NULL;
+}
+
+/* Reserve room for `bytes` of batching commands.  If the CPU has changed
+ * texture pixels since the last writeback, queued draws are drained first
+ * so they keep the image the CPU had when they were recorded; the dirty
+ * lines are then written back once for the new draw. */
+static int list_reserve(size_t bytes)
+{
+    if (!gu_started)
+        return 0;
+    if (bytes + GU_LIST_HEADROOM > GU_LIST_BYTES)
+        return 0;
+
+    if (!tex_cache_clean) {
+        finish_list();
+        sceKernelDcacheWritebackAll();
+        tex_cache_clean = 1;
+    }
+    if (list_open && list_used + bytes + GU_LIST_HEADROOM > GU_LIST_BYTES)
+        finish_list();
+
+    if (!list_open) {
+        sceGuStart(GU_DIRECT, gu_list);
+        list_open = 1;
+        list_used = 0;
+    }
+    list_used += bytes;
+    return 1;
+}
+
+/* Reserve room for a caller that appends its own sceGu commands to the
+ * shared batching list.  The caller may change texture/shading state, so the
+ * cached text-state binding is dropped. */
+int gfx_raw_begin(size_t bytes)
+{
+    if (!list_reserve(bytes))
+        return 0;
+    queued_draws++;
+    text_tex = NULL;
+    return 1;
+}
+
+/* Called before the CPU changes an existing surface.  Queued draws that were
+ * recorded before the change must execute (and read the old texture) before
+ * the change becomes visible; the writeback itself is still deferred. */
+static void note_pixels_written(void)
+{
+    if (queued_draws > 0)
+        finish_list();
+    tex_cache_clean = 0;
 }
 
 /* ---- GE initialization / scene management (must match main.c usage) ---- */
@@ -101,6 +174,9 @@ void gfx_init(void)
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
     sceGuFinish();
     sceGuSync(0, 0);
+    list_open = 0;
+    list_used = 0;
+    text_tex = NULL;
     sceDisplayWaitVblankStart();
     sceGuDisplay(GU_TRUE);
     gu_started = 1;
@@ -120,23 +196,25 @@ void gfx_clear_scene(void)
 {
     if (!gu_started)
         return;
-    sceGuStart(GU_DIRECT, gu_list);
+    finish_list();
+    if (!list_reserve(256))
+        return;
     sceGuClearColor(clear_color);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
-    sceGuFinish();
-    sceGuSync(0, 0);
 }
 
 void gfx_flip_scene(void)
 {
     if (!gu_started) return;
+    /* Present only after the frame's list has been consumed, then start the
+     * next frame with a clear that the following draws can batch behind. */
+    finish_list();
     sceGuSwapBuffers();
     sceDisplayWaitVblankStart();
-    sceGuStart(GU_DIRECT, gu_list);
+    if (!list_reserve(256))
+        return;
     sceGuClearColor(clear_color);
     sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
-    sceGuFinish();
-    sceGuSync(0, 0);
 }
 
 int gfx_gu_started(void)
@@ -190,6 +268,8 @@ OL_Surface *gfx_surface_new(int w, int h)
         return NULL;
     }
     memset(s->pixels, 0, (size_t)s->realW * s->realH * 4);
+    /* New pixels reach the GE through the deferred writeback. */
+    tex_cache_clean = 0;
     return s;
 }
 
@@ -215,6 +295,7 @@ OL_Surface *gfx_surface_clone(OL_Surface *s)
     c->centerOffY = s->centerOffY;
     c->tint = s->tint;
     memcpy(c->pixels, s->pixels, (size_t)s->realW * s->realH * 4);
+    tex_cache_clean = 0;
     return c;
 }
 
@@ -222,6 +303,9 @@ void gfx_surface_free(OL_Surface *s)
 {
     if (!s)
         return;
+    /* A queued draw may still reference this texture; drain the list before
+     * releasing the pixels. */
+    finish_list();
     free(s->pixels);
     free(s);
 }
@@ -229,17 +313,15 @@ void gfx_surface_free(OL_Surface *s)
 void gfx_surface_fill(OL_Surface *s, unsigned int color)
 {
     int n = s->realW * s->realH;
+    note_pixels_written();
     for (int i = 0; i < n; i++)
         s->pixels[i] = color;
-    sceKernelDcacheWritebackAll();
 }
 
 unsigned int gfx_surface_pixel_get(OL_Surface *s, int x, int y)
 {
     if (x < 0 || y < 0 || x >= s->w || y >= s->h)
         return 0;
-    /* Flush L2 before read — GE DMA reads uncached memory only */
-    sceKernelDcacheWritebackAll();
     return s->pixels[y * s->realW + x];
 }
 
@@ -247,12 +329,13 @@ void gfx_surface_pixel_set(OL_Surface *s, int x, int y, unsigned int c)
 {
     if (x < 0 || y < 0 || x >= s->w || y >= s->h)
         return;
+    note_pixels_written();
     s->pixels[y * s->realW + x] = c;
-    sceKernelDcacheWritebackAll();
 }
 
 void gfx_surface_hflip(OL_Surface *s)
 {
+    note_pixels_written();
     for (int y = 0; y < s->h; y++) {
         for (int x = 0; x < s->w / 2; x++) {
             unsigned int *a = &s->pixels[y * s->realW + x];
@@ -261,11 +344,11 @@ void gfx_surface_hflip(OL_Surface *s)
             *a = *b; *b = t;
         }
     }
-    sceKernelDcacheWritebackAll();
 }
 
 void gfx_surface_vflip(OL_Surface *s)
 {
+    note_pixels_written();
     for (int y = 0; y < s->h / 2; y++) {
         unsigned int *a = &s->pixels[y * s->realW];
         unsigned int *b = &s->pixels[(s->h - 1 - y) * s->realW];
@@ -275,12 +358,14 @@ void gfx_surface_vflip(OL_Surface *s)
             b[x] = t;
         }
     }
-    sceKernelDcacheWritebackAll();
 }
 
 void gfx_cache_note(void)
 {
-    sceKernelDcacheWritebackAll();
+    /* Defer the writeback to the next draw: the GE reads texture memory only
+     * when it consumes the queued draw, and that path drains the list before
+     * flushing, so no half-updated image can reach the rasterizer. */
+    note_pixels_written();
 }
 
 typedef struct {
@@ -338,9 +423,10 @@ void gfx_blit(OL_Surface *s, int x, int y,
     unsigned int outA = ((unsigned int)alpha * tintA + 127u) / 255u;
     unsigned int color = (outA << 24) | (tint & 0x00FFFFFFu);
 
-    sceKernelDcacheWritebackAll();
+    if (!list_reserve(512))
+        return;
+    queued_draws++;
 
-    sceGuStart(GU_DIRECT, gu_list);
     sceGuEnable(GU_TEXTURE_2D);
     sceGuTexMode(GU_PSM_8888, 0, 0, 0);
     sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
@@ -350,6 +436,7 @@ void gfx_blit(OL_Surface *s, int x, int y,
     sceGuEnable(GU_BLEND);
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuTexImage(0, s->realW, s->realH, s->realW, s->pixels);
+    text_tex = NULL;    /* nearest-filtered sprite state supersedes text */
 
     Vert *v = (Vert *)sceGuGetMemory(4 * sizeof(Vert));
     for (int i = 0; i < 4; i++) {
@@ -364,7 +451,6 @@ void gfx_blit(OL_Surface *s, int x, int y,
 
     sceGuDrawArray(GU_TRIANGLE_FAN, GU_TEXTURE_32BITF | GU_COLOR_8888 |
                    GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, 0, v);
-    flush_gu();
 }
 
 /* Glyph/text blit that mirrors intraFont's setup: float vertices keep the
@@ -391,18 +477,27 @@ void gfx_blit_text(OL_Surface *s, float x, float y,
     float x1 = x + (float)sw * scaleX;
     float y1 = y + (float)sh * scaleY;
 
-    sceKernelDcacheWritebackAll();
-
-    sceGuStart(GU_DIRECT, gu_list);
-    sceGuEnable(GU_TEXTURE_2D);
-    sceGuTexMode(GU_PSM_8888, 0, 0, 0);
-    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
-    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
-    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    sceGuTexScale(1.0f, 1.0f);
-    sceGuEnable(GU_BLEND);
-    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-    sceGuTexImage(0, s->realW, s->realH, s->realW, s->pixels);
+    /* Text state only depends on the atlas; share it across every glyph of
+     * the run instead of re-issuing the texture setup per glyph.  Reserve
+     * before testing the cache: the reserve may drain the list (for a dirty
+     * texture or a full buffer) and that invalidates the state. */
+    if (!list_reserve(128))
+        return;
+    if (text_tex != s) {
+        if (!list_reserve(384))
+            return;
+        sceGuEnable(GU_TEXTURE_2D);
+        sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+        sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
+        sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+        sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+        sceGuTexScale(1.0f, 1.0f);
+        sceGuEnable(GU_BLEND);
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+        sceGuTexImage(0, s->realW, s->realH, s->realW, s->pixels);
+        text_tex = s;
+    }
+    queued_draws++;
 
     TextVert *v = (TextVert *)sceGuGetMemory(2 * sizeof(TextVert));
     v[0].u = u0; v[0].v = v0; v[0].x = x;  v[0].y = y;  v[0].z = 0.0f;
@@ -415,5 +510,4 @@ void gfx_blit_text(OL_Surface *s, float x, float y,
      * scaled origin lands exactly on .5 keeps its faint edge column/row. */
     sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 |
                    GU_VERTEX_32BITF | GU_TRANSFORM_2D, 2, 0, v);
-    flush_gu();
 }

@@ -255,6 +255,7 @@ static void fatal_show(const char *err)
     ol_text_wrap(err ? err : "(unknown Lua error)",
                  FATAL_WRAP_COLS, wrapped, (int)sizeof(wrapped));
 
+    gfx_flush();
     sceGuTerm();
     pspDebugScreenInit();
     debug_note("boot: fatal screen ready");

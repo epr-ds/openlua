@@ -130,6 +130,7 @@ static OL_Surface *load_surface(const char *path)
         }
     }
     stbi_image_free(data);
+    gfx_cache_note();
     return s;
 }
 

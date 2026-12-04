@@ -89,7 +89,9 @@ for `image` and `timers`, primarily to attach `__gc`.
   texel coordinates the GE samples, uploads the surface and draws a textured
   `GU_TRIANGLE_FAN` with nearest sampling. Scale, rotation, flips, pivot and
   tint are all applied to that single quad.
-- `draw.c` submits primitives with `GU_DIRECT` and flat shading.
+- `draw.c` appends solid primitives to the shared GE list with
+  `gfx_raw_begin`; gradient quads rely on the smooth-shading state configured
+  in `gfx_init`.
 - `screen.flip()` calls `sound_pump()` and then `gfx_flip_scene()`.
 
 ### Fonts
@@ -124,15 +126,24 @@ row. PGF atlases use the same width limit and a single generated height.
 
 ### Frame lifecycle
 
-Each blit starts, finishes and syncs its own GE display list. `gfx_flip_scene`
-swaps buffers, waits for vblank, then clears colour and depth on the new draw
-buffer. Clearing after the swap means the next frame starts from a clean
-buffer instead of erasing the frame that is about to be presented. Batching all
-draws into one list is still a possible optimisation.
+2D draws append to one 256 KiB `GU_DIRECT` display list with a 4 KiB safety
+headroom. `gfx_flip_scene` finishes and syncs that list once per frame, swaps
+buffers, waits for vblank, then appends the colour/depth clear for the next
+draw buffer to a new list, so the following draws batch behind it.
+`gfx_clear_scene` drains earlier work and appends the same clear immediately.
 
-Textures written by the CPU are made visible to the GE with
-`sceKernelDcacheWritebackAll()`. The current code flushes very frequently;
-targeted `sceKernelDcacheWritebackRange` is the intended optimisation.
+`draw.c` primitives reserve list space with `gfx_raw_begin` and append their
+own `sceGu` state and vertices; `gfx3d.c`, PMF handoff, the OSK and shutdown
+call `gfx_flush` before starting a raw list or changing display/GE state.
+`gfx_surface_free` drains the list first so a queued blit cannot read freed
+pixels.
+
+CPU-written textures are ordered against queued draws with a lazy dirty flag.
+The `gfx_surface_*` mutators and `gfx_cache_note` drain any queued draw before
+pixels change, then mark the cache dirty; the next draw performs one
+`sceKernelDcacheWritebackAll()` before opening the list that samples the new
+pixels. Consecutive `gfx_blit_text` calls reuse the atlas texture, filter,
+wrap and blend state until another draw type changes it.
 
 ### 3D pipeline
 

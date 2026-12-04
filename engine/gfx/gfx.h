@@ -8,6 +8,7 @@
 #define OL_GFX_H
 
 #include <pspgu.h>
+#include <stddef.h>
 
 typedef struct OL_Surface {
     int w;              /* logical width  */
@@ -34,6 +35,16 @@ void gfx_set_clear_color(unsigned int c);
 unsigned int gfx_clear_color(void);
 void gfx_clear_scene(void);
 void gfx_flip_scene(void);
+
+/* Submit and wait for all queued 2D/3D drawing.  Draws are normally batched
+ * into one GE display list and only drained by gfx_flip_scene(); raw GE
+ * users (draw.c, gfx3d.c) call this before starting their own list so the
+ * frame order is preserved.  Texture teardown also drains the list. */
+void gfx_flush(void);
+
+/* Reserve room in the open display list for raw sceGu commands and drop the
+ * cached text state.  Returns 0 when the GE is not available. */
+int gfx_raw_begin(size_t bytes);
 int gfx_gu_started(void);
 void *gfx_list(void);
 void *gfx_vram_fb(int index);   /* 0/1: GE display buffers, for PMF scanout */
@@ -66,6 +77,9 @@ void gfx_blit_text(OL_Surface *s, float x, float y,
                    int sx, int sy, int sw, int sh,
                    float scaleX, float scaleY, unsigned tint);
 
+/* Announce that a surface's pixels were changed outside gfx_surface_*.
+ * The writeback is deferred to the next draw so bulk pixel writers are not
+ * forced to flush the cache for every changed pixel. */
 void gfx_cache_note(void);
 
 #endif

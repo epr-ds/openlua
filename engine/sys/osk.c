@@ -256,6 +256,7 @@ static void restore_display(unsigned int saved_clear)
      * pixels survive into the next game frame. */
     gfx3d_finish();
     gfx_clear_scene();
+    gfx_flush();    /* submit the clear before the OSK/utility uses the GE */
     sceGuSwapBuffers();
     sceDisplayWaitVblankStart();
     gfx_clear_scene();
@@ -314,8 +315,10 @@ static int run_dialog(const char *desc, size_t desc_len,
     unsigned int saved_clear = gfx_clear_color();
     gfx_set_clear_color(0xFF000000u);
     gfx3d_finish();
-    if (gfx_gu_started())
+    if (gfx_gu_started()) {
         gfx_clear_scene();
+        gfx_flush();
+    }
 
     int ret = sceUtilityOskInitStart(&params);
     if (ret < 0) {
@@ -328,8 +331,10 @@ static int run_dialog(const char *desc, size_t desc_len,
     int done = 0;
     int failed = 0;
     while (!done) {
-        if (gfx_gu_started())
+        if (gfx_gu_started()) {
             gfx_clear_scene();
+            gfx_flush();
+        }
 
         int status = sceUtilityOskGetStatus();
         if (status < 0) {

@@ -246,8 +246,10 @@ volumes; `files.move` uses copy + delete when `sceIoRename` cannot cross from
 - Pixel buffers are ABGR and must use the `realW` stride, never the logical
   width, when addressing rows.
 - Power-of-two padding is mandatory for GE textures.
-- CPU writes to texture memory must be visible before the GE reads them
-  (cache writeback). Prefer a targeted range over a global flush.
+- CPU writes to texture memory must be ordered against queued GE draws. Use
+  the `gfx_surface_*` mutators or call `gfx_cache_note()` after writing a
+  surface directly; the writeback is deferred and coalesced, so do not add a
+  dcache flush per pixel or per image.
 - Do not log secrets or dump whole user files.
 
 ## Common pitfalls

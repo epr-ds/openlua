@@ -276,6 +276,18 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- 2D rendering batches every sprite, glyph, shape and clear into one GE
+  display list per frame instead of starting, finishing and syncing a list per
+  draw. `gfx_flip_scene` submits once per frame and queues the post-swap clear
+  for the next list; raw GE users (`draw.c`, `gfx3d.c`, PMF and the OSK) flush
+  first. Texture writes are ordered with a lazy dirty flag: queued draws are
+  drained before CPU pixels change, and one dcache writeback runs before the
+  next GE draw. PGF text caches the atlas texture/filter/wrap/blend state
+  across consecutive glyphs. Rendering is pixel-identical to the previous
+  path in a 480x272 parity scene covering quarter-pixel text anchors, shadows,
+  alignment, tinted/scaled/rotated/flipped images, shapes and an `image.copy`
+  between text draws; the 600-frame PPSSPP benchmark drops from ~20.1 s to
+  ~10.0 s (30 fps to the 60 fps vblank cap).
 - PSP Go storage support: savedata probes M2 (`ms0:/`) and internal storage
   (`ef0:/`), creates the missing `PSP/SAVEDATA` directory, keeps existing saves
   on their volume, and loads/deletes across both. Device paths use the

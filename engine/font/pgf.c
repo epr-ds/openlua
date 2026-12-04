@@ -1212,6 +1212,7 @@ OL_PgfFont *pgf_load(const char *path)
     pgf_table_free(&yT);
     pgf_table_free(&advT);
     fclose(fp);
+    gfx_cache_note();   /* defer the atlas writeback to the next draw */
     return f;
 
 fail:

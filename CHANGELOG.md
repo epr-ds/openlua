@@ -276,6 +276,14 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- Font code is split into focused modules without changing behavior.
+  `font.c` owns the handle table and loaders, `font_atlas.c` lazily repacks
+  sheets, `font_draw.c` implements drawing and measurement, and `font_lua.c`
+  holds the Lua bindings. The PGF decoder is split into `pgf.c` (loader and
+  atlas), `pgf_decode.c` (container/bitmap decoding), `pgf_height.c` (OneLua
+  textheight simulation) and `pgf_draw.c` (rendering). Shared state crosses
+  modules only through `font_internal.h`/`pgf_internal.h`. Host font suites and
+  the 480x272 PPSSPP parity scene remain byte-identical.
 - 2D rendering batches every sprite, glyph, shape and clear into one GE
   display list per frame instead of starting, finishing and syncing a list per
   draw. `gfx_flip_scene` submits once per frame and queues the post-swap clear

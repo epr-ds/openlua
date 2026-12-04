@@ -1,9 +1,9 @@
 /* OpenLua - PGF font loader (software decoder)
  *
  * PGF fonts are the system font format used by OneLua's `font` module.
- * engine/font/pgf.c parses the container itself (no sceLibFont), rasterizes
- * the printable ASCII range once into a cached RGBA atlas and reuses the
- * normal gfx_blit path for text drawing.
+ * The engine/font/pgf*.c modules parse the container themselves (no
+ * sceLibFont), rasterize the printable ASCII range once into a cached RGBA
+ * atlas and reuse the normal gfx_blit path for text drawing.
  *
  * Only revision 2 PGF files are supported; pgf_load() returns NULL for
  * anything else so callers can fall back to an SFont/PNG atlas.

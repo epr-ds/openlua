@@ -160,7 +160,10 @@ run gcc "${HOST_CFLAGS[@]}" -I"$LUASRC" -I"$ROOT" \
 run gcc "${HOST_CFLAGS[@]}" -I"$ROOT/test/host/stub" -I"$LUASRC" -I"$ROOT" \
     -I"$ROOT/third_party/stb" \
     "$ROOT/test/host/test_sfont.c" "$ROOT/test/host/font_stub.c" \
-    "$ROOT/engine/font/font.c" "$ROOT/engine/font/pgf.c" \
+    "$ROOT/engine/font/font.c" "$ROOT/engine/font/font_atlas.c" \
+    "$ROOT/engine/font/font_draw.c" "$ROOT/engine/font/font_lua.c" \
+    "$ROOT/engine/font/pgf.c" "$ROOT/engine/font/pgf_decode.c" \
+    "$ROOT/engine/font/pgf_draw.c" "$ROOT/engine/font/pgf_height.c" \
     "$ROOT/engine/core/stb_impl.c" \
     "$ROOT/engine/core/olreg.c" "${OBJS[@]}" \
     -lm -o "$BUILD/sfont_test"
@@ -169,7 +172,10 @@ run gcc "${HOST_CFLAGS[@]}" -I"$ROOT/test/host/stub" -I"$LUASRC" -I"$ROOT" \
 run gcc "${HOST_CFLAGS[@]}" -I"$ROOT/test/host/stub" -I"$LUASRC" -I"$ROOT" \
     -I"$ROOT/third_party/stb" \
     "$ROOT/test/host/test_pgf.c" "$ROOT/test/host/font_stub.c" \
-    "$ROOT/engine/font/font.c" "$ROOT/engine/font/pgf.c" \
+    "$ROOT/engine/font/font.c" "$ROOT/engine/font/font_atlas.c" \
+    "$ROOT/engine/font/font_draw.c" "$ROOT/engine/font/font_lua.c" \
+    "$ROOT/engine/font/pgf.c" "$ROOT/engine/font/pgf_decode.c" \
+    "$ROOT/engine/font/pgf_draw.c" "$ROOT/engine/font/pgf_height.c" \
     "$ROOT/engine/core/stb_impl.c" \
     "$ROOT/engine/core/olreg.c" "${OBJS[@]}" \
     -lm -o "$BUILD/pgf_test"
@@ -191,7 +197,10 @@ run gcc "${HOST_CFLAGS[@]}" -I"$ROOT/test/host/stub" -I"$LUASRC" -I"$ROOT" \
     "$ROOT/engine/fs/ini.c" \
     "$ROOT/engine/data/json.c" \
     "$ROOT/engine/data/pbp.c" \
-    "$ROOT/engine/font/font.c" "$ROOT/engine/font/pgf.c" \
+    "$ROOT/engine/font/font.c" "$ROOT/engine/font/font_atlas.c" \
+    "$ROOT/engine/font/font_draw.c" "$ROOT/engine/font/font_lua.c" \
+    "$ROOT/engine/font/pgf.c" "$ROOT/engine/font/pgf_decode.c" \
+    "$ROOT/engine/font/pgf_draw.c" "$ROOT/engine/font/pgf_height.c" \
     "$ROOT/engine/gfx/splash.c" \
     "$ROOT/engine/img/image.c" \
     "$ROOT/engine/img/image_mem.c" \

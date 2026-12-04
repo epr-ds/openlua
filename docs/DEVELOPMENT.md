@@ -41,11 +41,12 @@ Outputs:
 - `EBOOT.PBP` — deploy to `PSP/GAME/OpenLua/`
 - `openlua.elf` — intermediate ELF
 
-The PGF font path uses OpenLua's own revision-2 decoder in
-`engine/font/pgf.c`; it does not link Sony's `sceLibFont` and does not need a
-game's `libfont.prx`, so PGF fonts such as `oneFont.pgf` load on real hardware
-and in PPSSPP. No Sony PGF asset is bundled. Unsupported containers fall back
-to a same-stem `.png` atlas.
+The PGF font path uses OpenLua's own revision-2 decoder in `engine/font/pgf.c`
+(loader/atlas), `pgf_decode.c` (container and bitmap decoding), `pgf_height.c`
+(OneLua textheight simulation) and `pgf_draw.c` (rendering); it does not link
+Sony's `sceLibFont` and does not need a game's `libfont.prx`, so PGF fonts such
+as `oneFont.pgf` load on real hardware and in PPSSPP. No Sony PGF asset is
+bundled. Unsupported containers fall back to a same-stem `.png` atlas.
 
 Do not run `bash docker/build.sh clean all` in one invocation: the PSPSDK
 makefile parallelises them and the link can race.
@@ -163,7 +164,10 @@ engine/
           splash.c/h (splash screens)
   img/    image.c/h (Lua image module, stb decode), image_mem.c (in-memory
           decode for extracted data)
-  font/   font.c/h (handles + fixed-cell/SFont), pgf.c/h (software PGF decoder)
+  font/   font.c/h (handles + loaders), font_atlas.c (lazy packing),
+          font_draw.c (drawing/metrics), font_lua.c (Lua bindings),
+          font_internal.h; pgf.c/h (PGF loader/atlas), pgf_decode.c,
+          pgf_height.c (OneLua textheight), pgf_draw.c, pgf_internal.h
   snd/    sound.c/h (WAV/VMA/MP3 + PSP audio), minimp3_impl.c
   input/  buttons.c/h
   util/   timers.c/h, olmath.c/h (OneLua math helpers)

@@ -70,7 +70,13 @@ OBJS = engine/core/main.o \
 	engine/util/textwrap.o \
 	engine/ecs/ecs.o \
 	engine/font/font.o \
+	engine/font/font_atlas.o \
+	engine/font/font_draw.o \
+	engine/font/font_lua.o \
 	engine/font/pgf.o \
+	engine/font/pgf_decode.o \
+	engine/font/pgf_draw.o \
+	engine/font/pgf_height.o \
 	engine/snd/sound.o \
 	engine/snd/minimp3_impl.o \
 	engine/fs/olfs.o \

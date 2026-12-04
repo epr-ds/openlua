@@ -163,8 +163,9 @@ facings. The explicit `set` argument is an OpenLua extension; OneLua's
 ### PGF system fonts (`font`)
 
 `font.load(path)` is the OneLua PGF loader. It decodes the revision-2 PGF
-container in-process (`engine/font/pgf.c`), rasterizes printable ASCII
-(`0x20`..`0x7E`) once into a cached RGBA atlas, and returns a 1-based handle.
+container in-process (the `engine/font/pgf*.c` modules), rasterizes printable
+ASCII (`0x20`..`0x7E`) once into a cached RGBA atlas, and returns a 1-based
+handle.
 No Sony `sceLibFont`/`libfont.prx` is required, so custom game fonts work on
 real hardware and in PPSSPP. No PGF file is bundled with OpenLua; a failed
 load returns `nil` rather than raising a Lua error.
@@ -1430,7 +1431,7 @@ implemented yet.
 | Hardware volume/mute | Uses `/CONFIG/SYSTEM/SOUND`; PPSSPP 1.20.4 lacks that registry category, so the session fallback `27`/`0` is reported and writes are not applied to the emulator mixer | #36 |
 | Hardware audio route | `hw.audioout(mode)` uses `sceAudioRoutingSetMode`; PPSSPP 1.20.4's `GetMode` HLE always returns `0` | #36 |
 | Compound assignment | OpenLua's vendored Lua 5.1 lexer/parser accepts OneLua's `+=`, `-=`, `*=`, `/=`, `%=` and `^=`. This is a source-language extension, not a new runtime module | — |
-| PGF decoding | OpenLua decodes revision-2 PGF files in-process (`engine/font/pgf.c`), without Sony's `sceFont`/`libfont.prx`. Unsupported or truncated containers fall back to a same-stem `.png` SFont atlas | — |
+| PGF decoding | OpenLua decodes revision-2 PGF files in-process (`engine/font/pgf*.c`), without Sony's `sceFont`/`libfont.prx`. Unsupported or truncated containers fall back to a same-stem `.png` SFont atlas | — |
 | Text height | `screen.textheight` returns the loader-computed line height and ignores the size argument, matching OneLua (for example `oneFont.pgf` → 20, `halo5-ltn0` → 16, `halo-ltn0` → 13). Glyphs are anchored at `0.7 * maxAscender` so text lands on the same rows as OneLua | — |
 | PGF shadows | Revision-2 shadow maps are decoded and the baked shadow bitmaps are drawn in a first pass with the font's `shadowScale`, matching intraFont. PNG/SFont fonts keep the offset-copy shadow | — |
 | Default font | OpenLua loads `oneFont.pgf` beside the EBOOT (or its baked `oneFont.png` fallback) as the default at startup, matching OneLua. Apps without those files keep a nil default until `font.setdefault` is called | — |

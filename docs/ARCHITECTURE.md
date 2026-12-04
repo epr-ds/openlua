@@ -98,12 +98,22 @@ for `image` and `timers`, primarily to attach `__gc`.
 
 `engine/font/font.c` keeps up to eight font handles and dispatches three
 loaders. `font.load(path)` decodes a revision-2 PGF with the in-process
-software decoder in `pgf.c`; no Sony `sceLibFont`/`libfont.prx` is linked or
-required. `font.new(path, cellW, cellH)` describes a fixed cell grid from a
-PNG, and `sfont.load` accepts a classic SFont strip with magenta top-row
-separators and variable advances (or a fixed 95-cell sheet as a fallback). All
-three share the same handle table, print/textwidth path and `gfx_blit`
-renderer.
+software decoder (`pgf.c`, `pgf_decode.c`, `pgf_height.c` and `pgf_draw.c`); no
+Sony `sceLibFont`/`libfont.prx` is linked or required. `font.new(path, cellW,
+cellH)` describes a fixed cell grid from a PNG, and `sfont.load` accepts a
+classic SFont strip with magenta top-row separators and variable advances (or a
+fixed 95-cell sheet as a fallback). All three share the same handle table,
+print/textwidth path and `gfx_blit` renderer.
+
+The font code is split by responsibility. `font.c` owns the handle table and
+the PGF/PNG/SFont loaders, `font_atlas.c` lazily repacks sheets into <=512 px
+textures, `font_draw.c` implements glyph/string drawing and measurement, and
+`font_lua.c` holds the `font`/`sfont` tables and `screen.*` hooks. On the PGF
+side, `pgf.c` parses the container and builds the atlas, `pgf_decode.c` holds
+the bounds-checked bit readers/record and RLE decoders, `pgf_height.c`
+reproduces OneLua's loader-time height simulation, and `pgf_draw.c` renders
+glyphs and baked shadows through `gfx_blit_text`. The split is internal:
+`font_internal.h` and `pgf_internal.h` are the only cross-module interfaces.
 
 PGF loading parses the container's metric and index tables, reads printable
 ASCII (`0x20`..`0x7E`) 4-bit coverage bitmaps with a bounds-checked LSB-first

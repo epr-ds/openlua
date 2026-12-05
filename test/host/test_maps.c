@@ -16,6 +16,17 @@ static void check(int cond, const char *msg)
 }
 
 static OL_Surface stub_sheet;
+static int blit_count;
+
+int gfx_screen_width(void)
+{
+    return 480;
+}
+
+int gfx_screen_height(void)
+{
+    return 272;
+}
 
 OL_Surface *image_as_surface(lua_State *L, int idx)
 {
@@ -31,6 +42,20 @@ void gfx_blit(OL_Surface *s, int x, int y, int sx, int sy, int sw, int sh,
     (void)s; (void)x; (void)y; (void)sx; (void)sy; (void)sw; (void)sh;
     (void)alpha; (void)flipX; (void)flipY; (void)angle; (void)scaleX;
     (void)scaleY; (void)z; (void)tint;
+    blit_count++;
+}
+
+static void expect_blits(lua_State *L, int handle, int x, int y,
+                         int want, const char *msg)
+{
+    blit_count = 0;
+    lua_settop(L, 0);
+    lua_pushinteger(L, handle);
+    lua_pushinteger(L, x);
+    lua_pushinteger(L, y);
+    l_map_blit(L);
+    lua_pop(L, 3);
+    check(blit_count == want, msg);
 }
 
 int main(void)
@@ -107,6 +132,17 @@ int main(void)
     lua_rawgeti(L, LUA_REGISTRYINDEX, tileset_ref);
     check(lua_istable(L, -1), "tileset anchored in registry");
     lua_pop(L, 1);
+
+    /* 1x2 map of 16px tiles: exercise the visible-range cull. */
+    expect_blits(L, 1, 0, 0, 2, "all tiles on-screen draw");
+    expect_blits(L, 1, -100, 0, 0, "fully left of screen draws nothing");
+    expect_blits(L, 1, 480, 0, 0, "fully right of screen draws nothing");
+    expect_blits(L, 1, 470, 0, 1, "right-edge overlap keeps one tile");
+    expect_blits(L, 1, -16, 0, 1, "left edge touching 0 drops first tile");
+    expect_blits(L, 1, -17, 0, 1, "one-pixel overlap keeps one tile");
+    expect_blits(L, 1, 0, 272, 0, "fully below screen draws nothing");
+    expect_blits(L, 1, 0, 271, 2, "bottom-edge overlap keeps both tiles");
+    expect_blits(L, 1, 0, -15, 2, "top-edge overlap keeps both tiles");
 
     lua_settop(L, 0);
     lua_gc(L, LUA_GCCOLLECT, 0);

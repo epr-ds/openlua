@@ -170,6 +170,14 @@ cached, so consecutive runs only re-issue `sceGuTexImage` when the surface
 changes. Pending sprite quads are flushed before text, raw primitives, clears,
 flips, texture teardown and CPU pixel writes, preserving blend and depth order.
 
+Fully clipped 2D work is skipped before submission. `map.blit` computes the
+visible tile row/column range from the destination offset and walks only those
+cells, and `gfx_blit` rejects axis-aligned quads whose destination rectangle
+lies entirely outside `[0, gfx_screen_width()) x [0, gfx_screen_height())`
+before running the pivot/rotation transform. A partially visible tile or quad
+is still submitted and left to the GE scissor, so clipping and edge coverage
+are unchanged. Rotated quads take the original transform path.
+
 ### 3D pipeline
 
 `engine/3d/` keeps the portable data and `engine/gfx/gfx3d.c` owns all GE

@@ -323,6 +323,16 @@ void gfx_init(void)
     gu_started = 1;
 }
 
+int gfx_screen_width(void)
+{
+    return SCR_WIDTH;
+}
+
+int gfx_screen_height(void)
+{
+    return SCR_HEIGHT;
+}
+
 void gfx_set_clear_color(unsigned int c)
 {
     clear_color = c;
@@ -527,6 +537,18 @@ void gfx_blit(OL_Surface *s, int x, int y,
     if (scaleX <= 0.0f || scaleY <= 0.0f) return;
     if (alpha < 0) alpha = 0;
     if (alpha > 255) alpha = 255;
+
+    /* At angle 0 the quad is exactly [x, x+w*scaleX) x [y, y+h*scaleY),
+     * independent of the pivot, so a destination-rectangle test can drop
+     * fully clipped sprites before the transform.  Rotated quads keep the
+     * original path; the GE scissor handles them. */
+    if (angle == 0.0f) {
+        float dw = (float)w * scaleX;
+        float dh = (float)h * scaleY;
+        if ((float)x + dw <= 0.0f || (float)x >= (float)SCR_WIDTH ||
+            (float)y + dh <= 0.0f || (float)y >= (float)SCR_HEIGHT)
+            return;
+    }
 
     float px = s->pivotSet ? (float)s->pivotX : (float)w * 0.5f;
     float py = s->pivotSet ? (float)s->pivotY : (float)h * 0.5f;

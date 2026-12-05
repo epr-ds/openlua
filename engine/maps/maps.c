@@ -177,16 +177,35 @@ static int l_map_blit(lua_State *L)
     int y  = (int)luaL_checkinteger(L, 3);
     int al = (lua_gettop(L) >= 4) ? (int)luaL_checkinteger(L, 4) : 255;
 
-    for (int ty = 1; ty <= m->rows; ty++) {
-        for (int tx = 1; tx <= m->cols; tx++) {
-            int tile = olmap_at(m, tx, ty);
+    /* Skip the whole grid when it cannot touch the screen, then visit only
+     * the rows/columns that overlap.  A partially visible tile stays in, so
+     * scissor clipping produces exactly the same pixels as drawing it all. */
+    int sw = gfx_screen_width();
+    int sh = gfx_screen_height();
+    int mapW = m->cols * m->tileW;
+    int mapH = m->rows * m->tileH;
+    if (x >= sw || y >= sh || x + mapW <= 0 || y + mapH <= 0)
+        return 0;
+
+    int tx0 = x < 0 ? (-x) / m->tileW : 0;
+    int ty0 = y < 0 ? (-y) / m->tileH : 0;
+    int tx1 = (sw - 1 - x) / m->tileW;
+    int ty1 = (sh - 1 - y) / m->tileH;
+    if (tx1 >= m->cols) tx1 = m->cols - 1;
+    if (ty1 >= m->rows) ty1 = m->rows - 1;
+
+    for (int ty = ty0; ty <= ty1; ty++) {
+        int row = ty * m->cols;
+        int py = y + ty * m->tileH;
+        for (int tx = tx0; tx <= tx1; tx++) {
+            int tile = m->data[row + tx];
             if (tile <= 0)
                 continue;                      /* 0 = empty              */
             int sx, sy;
             if (olmap_tile_rect(m, tile, &sx, &sy) != 0)
                 continue;                      /* idx beyond sheet       */
             gfx_blit(m->tileset,
-                     x + (tx - 1) * m->tileW, y + (ty - 1) * m->tileH,
+                     x + tx * m->tileW, py,
                      sx, sy, m->tileW, m->tileH,
                      al, 0, 0, 0.0f, 1.0f, 1.0f, 0, 0xFFFFFFFF);
         }

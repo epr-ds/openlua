@@ -276,6 +276,18 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- Off-screen 2D geometry no longer reaches the GE. `map.blit` clamps its
+  row/column walk to the tiles that overlap the 480x272 screen, and
+  `gfx_blit` rejects axis-aligned quads whose destination rectangle is fully
+  outside it before computing the transform; rotated quads keep the existing
+  scissor-clipped path. A 50x100 (1600x800) scrolling map drops from 6.21 s to
+  0.69 s of draw CPU over 300 frames, while a fully visible 30x16 map stays at
+  0.60 s (was 0.58 s) and the sprite/mixed scenes are unchanged. An edge-case
+  scene covering maps and sprites at every boundary, exact off-screen
+  positions, scaled and rotated sprites and fractional text anchors produced
+  byte-identical framebuffers on the old and new builds; the 480x272 parity
+  scene, its 19 metrics, and the translucent-overlap and long-text scenes also
+  remain byte-identical.
 - Consecutive `image.blit`/`map.blit` calls that share a surface submit as one
   GE draw array (up to 64 quads) instead of one `GU_TRIANGLE_FAN` each.
   `gfx.c` accumulates quads in a fixed buffer, caches the nearest-sampled

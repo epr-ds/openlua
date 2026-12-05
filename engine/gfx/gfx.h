@@ -31,6 +31,10 @@ typedef struct OL_Surface {
 } OL_Surface;
 
 void gfx_init(void);
+/* Logical screen size in pixels.  Off-screen geometry can be dropped before
+ * it reaches the display list; the GE scissor covers exactly this rectangle. */
+int gfx_screen_width(void);
+int gfx_screen_height(void);
 void gfx_set_clear_color(unsigned int c);
 unsigned int gfx_clear_color(void);
 void gfx_clear_scene(void);

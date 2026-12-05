@@ -276,6 +276,18 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- `map.blit` now appends its visible tiles straight into the shared sprite run
+  through `gfx_blit_tiles` instead of calling `gfx_blit` once per tile. Tiles
+  are axis-aligned, unscaled and share one surface, so the batch path writes
+  the same texel UVs and vertex positions without the per-tile pivot/rotation
+  transform and argument validation. Runs split at the same 64-quad and
+  texture-change boundaries as the generic path, keeping blend order intact.
+  Under PPSSPP's software renderer a full 30x16 `map.blit` drops from 0.60 s to
+  0.14 s of draw CPU over 300 frames, the 1600x800 scrolling map from 0.69 s
+  to 0.16 s, and 2040 visible 8px tiles from 2.68 s to 0.59 s. A map parity
+  scene mixing 8/16/32/64px tiles, alpha levels, empty cells, edge clipping
+  and interleaved sprites and text produced byte-identical framebuffers, as
+  did the existing cull, 19-metric parity and translucent-overlap scenes.
 - Off-screen 2D geometry no longer reaches the GE. `map.blit` clamps its
   row/column walk to the tiles that overlap the 480x272 screen, and
   `gfx_blit` rejects axis-aligned quads whose destination rectangle is fully

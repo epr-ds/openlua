@@ -18,6 +18,7 @@
 #include "engine/maps/maps.h"
 #include "engine/img/image.h"
 #include "engine/gfx/gfx.h"
+#include "engine/gfx/gfx_internal.h"
 #include "engine/core/olreg.h"
 
 #include <lauxlib.h>
@@ -194,6 +195,10 @@ static int l_map_blit(lua_State *L)
     if (tx1 >= m->cols) tx1 = m->cols - 1;
     if (ty1 >= m->rows) ty1 = m->rows - 1;
 
+    enum { TILE_RUN = 64 };
+    OL_TileBlit run[TILE_RUN];
+    int n = 0;
+
     for (int ty = ty0; ty <= ty1; ty++) {
         int row = ty * m->cols;
         int py = y + ty * m->tileH;
@@ -204,12 +209,20 @@ static int l_map_blit(lua_State *L)
             int sx, sy;
             if (olmap_tile_rect(m, tile, &sx, &sy) != 0)
                 continue;                      /* idx beyond sheet       */
-            gfx_blit(m->tileset,
-                     x + tx * m->tileW, py,
-                     sx, sy, m->tileW, m->tileH,
-                     al, 0, 0, 0.0f, 1.0f, 1.0f, 0, 0xFFFFFFFF);
+            run[n].x = (short)(x + tx * m->tileW);
+            run[n].y = (short)py;
+            run[n].sx = (short)sx;
+            run[n].sy = (short)sy;
+            if (++n == TILE_RUN) {
+                gfx_blit_tiles(m->tileset, run, n,
+                               m->tileW, m->tileH, al, 0xFFFFFFFF);
+                n = 0;
+            }
         }
     }
+    if (n > 0)
+        gfx_blit_tiles(m->tileset, run, n,
+                       m->tileW, m->tileH, al, 0xFFFFFFFF);
     return 0;
 }
 

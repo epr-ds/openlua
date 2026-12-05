@@ -21,4 +21,19 @@ int gfx_text_begin(OL_Surface *s, size_t vertex_bytes);
 /* Account for one draw appended to the shared list. */
 void gfx_note_draw(void);
 
+/* One tile in a batched axis-aligned run: destination and source top-left in
+ * pixels.  All tiles share the run's surface, size, alpha and tint.  Callers
+ * must keep the source rectangle inside the surface; map.blit validates each
+ * tile before adding it. */
+typedef struct {
+    short x, y;
+    short sx, sy;
+} OL_TileBlit;
+
+/* Append axis-aligned, unscaled, unflipped tiles to the shared sprite run.
+ * The run is split at the same batch boundaries as consecutive gfx_blit
+ * calls, so blend order and GE draw arrays match the per-tile path. */
+void gfx_blit_tiles(OL_Surface *s, const OL_TileBlit *tiles, int count,
+                    int w, int h, int alpha, unsigned tint);
+
 #endif /* OL_GFX_INTERNAL_H */

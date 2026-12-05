@@ -165,18 +165,24 @@ identical. The atlas state is re-issued after any reserve that drains the list.
 
 `gfx.c` groups `gfx_blit` quads by surface in a fixed 64-quad buffer. A run
 submits one `GU_TRIANGLES` array per 64 quads, while a single quad keeps the
-four-vertex fan. The nearest-sampled sprite pipeline and the bound texture are
-cached, so consecutive runs only re-issue `sceGuTexImage` when the surface
-changes. Pending sprite quads are flushed before text, raw primitives, clears,
-flips, texture teardown and CPU pixel writes, preserving blend and depth order.
+four-vertex fan. `gfx_blit_tiles` appends the axis-aligned, unscaled tiles
+collected by `map.blit` to the same buffer; because tiles share one surface,
+their texel UVs and vertex positions are written directly instead of rebuilding
+the pivot/rotation transform per tile. Both paths split runs at the same
+64-quad and texture-change boundaries. The nearest-sampled sprite pipeline and
+the bound texture are cached, so consecutive runs only re-issue
+`sceGuTexImage` when the surface changes. Pending sprite quads are flushed
+before text, raw primitives, clears, flips, texture teardown and CPU pixel
+writes, preserving blend and depth order.
 
 Fully clipped 2D work is skipped before submission. `map.blit` computes the
-visible tile row/column range from the destination offset and walks only those
-cells, and `gfx_blit` rejects axis-aligned quads whose destination rectangle
-lies entirely outside `[0, gfx_screen_width()) x [0, gfx_screen_height())`
-before running the pivot/rotation transform. A partially visible tile or quad
-is still submitted and left to the GE scissor, so clipping and edge coverage
-are unchanged. Rotated quads take the original transform path.
+visible tile row/column range from the destination offset, walks only those
+cells and batches them 64 at a time. `gfx_blit` rejects axis-aligned quads
+whose destination rectangle lies entirely outside
+`[0, gfx_screen_width()) x [0, gfx_screen_height())` before running the
+pivot/rotation transform. A partially visible tile or quad is still submitted
+and left to the GE scissor, so clipping and edge coverage are unchanged.
+Rotated quads take the original transform path.
 
 ### 3D pipeline
 

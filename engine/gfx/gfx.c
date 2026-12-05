@@ -599,3 +599,53 @@ void gfx_blit(OL_Surface *s, int x, int y,
     }
     sprite_quads++;
 }
+
+/* Batched tile path for map.blit: tiles are axis-aligned and unscaled, so the
+ * destination rectangle is x/x+w by y/y+h.  Surfaces are power-of-two padded,
+ * which makes the texel-space UVs the exact same values the generic path
+ * produces after normalising and multiplying back by realW/realH. */
+void gfx_blit_tiles(OL_Surface *s, const OL_TileBlit *tiles, int count,
+                    int w, int h, int alpha, unsigned tint)
+{
+    if (!gu_started || !s || !s->pixels || !tiles || count <= 0)
+        return;
+    if (w <= 0 || h <= 0)
+        return;
+    if (alpha < 0) alpha = 0;
+    if (alpha > 255) alpha = 255;
+
+    unsigned int tintA = (tint >> 24) & 0xFFu;
+    unsigned int outA = ((unsigned int)alpha * tintA + 127u) / 255u;
+    unsigned int color = (outA << 24) | (tint & 0x00FFFFFFu);
+
+    for (int i = 0; i < count; i++) {
+        /* Same boundary rule as gfx_blit: a full buffer or a texture change
+         * submits the pending run first, keeping blend order. */
+        if (sprite_quads >= GFX_SPRITE_QUADS ||
+            (sprite_quads > 0 && sprite_batch_tex != s))
+            sprite_flush();
+        if (sprite_quads == 0)
+            sprite_batch_tex = s;
+
+        short x = tiles[i].x;
+        short y = tiles[i].y;
+        float u0 = (float)tiles[i].sx;
+        float u1 = (float)(tiles[i].sx + w);
+        float v0 = (float)tiles[i].sy;
+        float v1 = (float)(tiles[i].sy + h);
+
+        Vert *v = &sprite_verts[sprite_quads * 4];
+        v[0].u = u0; v[0].v = v0;
+        v[1].u = u1; v[1].v = v0;
+        v[2].u = u1; v[2].v = v1;
+        v[3].u = u0; v[3].v = v1;
+        v[0].color = color; v[1].color = color;
+        v[2].color = color; v[3].color = color;
+        v[0].x = x;         v[0].y = y;
+        v[1].x = (short)(x + w); v[1].y = y;
+        v[2].x = (short)(x + w); v[2].y = (short)(y + h);
+        v[3].x = x;         v[3].y = (short)(y + h);
+        v[0].z = 0; v[1].z = 0; v[2].z = 0; v[3].z = 0;
+        sprite_quads++;
+    }
+}

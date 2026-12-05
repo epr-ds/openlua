@@ -17,6 +17,8 @@ static void check(int cond, const char *msg)
 
 static OL_Surface stub_sheet;
 static int blit_count;
+static OL_TileBlit last_tiles[128];
+static int last_tile_count;
 
 int gfx_screen_width(void)
 {
@@ -35,14 +37,21 @@ OL_Surface *image_as_surface(lua_State *L, int idx)
     return &stub_sheet;
 }
 
-void gfx_blit(OL_Surface *s, int x, int y, int sx, int sy, int sw, int sh,
-              int alpha, int flipX, int flipY, float angle, float scaleX,
-              float scaleY, int z, unsigned tint)
+void gfx_blit_tiles(OL_Surface *s, const OL_TileBlit *tiles, int count,
+                    int w, int h, int alpha, unsigned tint)
 {
-    (void)s; (void)x; (void)y; (void)sx; (void)sy; (void)sw; (void)sh;
-    (void)alpha; (void)flipX; (void)flipY; (void)angle; (void)scaleX;
-    (void)scaleY; (void)z; (void)tint;
-    blit_count++;
+    (void)s; (void)w; (void)h; (void)alpha; (void)tint;
+    last_tile_count = count;
+    for (int i = 0; i < count && i < 128; i++)
+        last_tiles[i] = tiles[i];
+    blit_count += count;
+}
+
+static void expect_tile(int i, int x, int y, int sx, int sy, const char *msg)
+{
+    check(last_tile_count > i &&
+          last_tiles[i].x == x && last_tiles[i].y == y &&
+          last_tiles[i].sx == sx && last_tiles[i].sy == sy, msg);
 }
 
 static void expect_blits(lua_State *L, int handle, int x, int y,
@@ -135,11 +144,15 @@ int main(void)
 
     /* 1x2 map of 16px tiles: exercise the visible-range cull. */
     expect_blits(L, 1, 0, 0, 2, "all tiles on-screen draw");
+    expect_tile(0, 0, 0, 16, 0, "first tile position and source");
+    expect_tile(1, 16, 0, 32, 0, "second tile position and source");
     expect_blits(L, 1, -100, 0, 0, "fully left of screen draws nothing");
     expect_blits(L, 1, 480, 0, 0, "fully right of screen draws nothing");
     expect_blits(L, 1, 470, 0, 1, "right-edge overlap keeps one tile");
     expect_blits(L, 1, -16, 0, 1, "left edge touching 0 drops first tile");
+    expect_tile(0, 0, 0, 32, 0, "clipped run starts at the second tile");
     expect_blits(L, 1, -17, 0, 1, "one-pixel overlap keeps one tile");
+    expect_tile(0, -1, 0, 32, 0, "one-pixel overlap keeps its offset");
     expect_blits(L, 1, 0, 272, 0, "fully below screen draws nothing");
     expect_blits(L, 1, 0, 271, 2, "bottom-edge overlap keeps both tiles");
     expect_blits(L, 1, 0, -15, 2, "top-edge overlap keeps both tiles");

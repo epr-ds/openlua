@@ -160,7 +160,8 @@ output is captured in `out/build.log` and shown only if a build fails.
 ```text
 engine/
   core/   main.c, olreg.c/h, stb_impl.c
-  gfx/    gfx.c/h (surface + GE), gfx_batch.c (batched text runs),
+  gfx/    gfx.c/h (surface + GE + batched sprite runs),
+          gfx_batch.c (batched text runs),
           draw.c/h (primitives), gfx3d.c/h (3D GE),
           splash.c/h (splash screens)
   img/    image.c/h (Lua image module, stb decode), image_mem.c (in-memory

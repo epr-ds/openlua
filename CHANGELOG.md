@@ -276,6 +276,17 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- Consecutive `image.blit`/`map.blit` calls that share a surface submit as one
+  GE draw array (up to 64 quads) instead of one `GU_TRIANGLE_FAN` each.
+  `gfx.c` accumulates quads in a fixed buffer, caches the nearest-sampled
+  sprite pipeline and bound texture, and flushes pending sprites before text,
+  raw primitives, clears, flips and texture teardown so blend and depth order
+  are unchanged. Single-quad runs keep the four-vertex fan. Under PPSSPP's
+  software renderer a 30x16 `map.blit` drops from 0.96 s to 0.58 s of draw CPU
+  over 300 frames, while the mixed and text scenes stay at their Phase 3a
+  times (1.06 s and 1.13 s) and alternating two textures is unchanged (3.48 s
+  vs 3.50 s). The 480x272 parity scene, all 19 metrics and a translucent
+  overlap scene are byte-identical.
 - PGF text runs are submitted as one GE draw array instead of one per glyph.
   `engine/gfx/gfx_batch.c` collects up to 64 glyphs per `GU_SPRITES` array,
   shares the linear-filtered atlas state, and streams longer strings through a

@@ -62,7 +62,8 @@ void gfx_surface_vflip(OL_Surface *s);
  * alpha 0..255, angle in degrees (centered on pivot), z depth order.
  * scaleX/scaleY = uniform or per-axis scale (>0).
  * flipX/flipY swap texture coords at draw time.
- * tint = ABGR color to modulate pixels before applying alpha. */
+ * tint = ABGR color to modulate pixels before applying alpha.
+ * Consecutive calls for the same surface batch into one GE draw array. */
 void gfx_blit(OL_Surface *s, int x, int y,
               int sx, int sy, int sw, int sh,
               int alpha, int flipX, int flipY, float angle,

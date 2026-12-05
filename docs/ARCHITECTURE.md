@@ -86,9 +86,11 @@ for `image` and `timers`, primarily to attach `__gc`.
   can reverse quad winding.
 - `gfx_blit` is the per-sprite entry point. `transform.c` computes the four
   destination vertices and normalised UVs; `gfx_blit` converts UVs to the
-  texel coordinates the GE samples, uploads the surface and draws a textured
-  `GU_TRIANGLE_FAN` with nearest sampling. Scale, rotation, flips, pivot and
-  tint are all applied to that single quad.
+  texel coordinates the GE samples and appends the quad to a fixed sprite
+  run. Consecutive quads that share a surface submit as one `GU_TRIANGLES`
+  array (up to 64 quads), using the same two-triangle fan split so coverage
+  is unchanged; a lone quad keeps the original four-vertex `GU_TRIANGLE_FAN`.
+  Scale, rotation, flips, pivot and tint are applied per quad.
 - `draw.c` appends solid primitives to the shared GE list with
   `gfx_raw_begin`; gradient quads rely on the smooth-shading state configured
   in `gfx_init`.
@@ -160,6 +162,13 @@ across the run, and streams longer strings through a fixed stack buffer without
 per-frame allocation. `gfx_blit_text` routes single glyphs through the same
 batched path, so clipping, quarter-texel UVs and sub-pixel placement stay
 identical. The atlas state is re-issued after any reserve that drains the list.
+
+`gfx.c` groups `gfx_blit` quads by surface in a fixed 64-quad buffer. A run
+submits one `GU_TRIANGLES` array per 64 quads, while a single quad keeps the
+four-vertex fan. The nearest-sampled sprite pipeline and the bound texture are
+cached, so consecutive runs only re-issue `sceGuTexImage` when the surface
+changes. Pending sprite quads are flushed before text, raw primitives, clears,
+flips, texture teardown and CPU pixel writes, preserving blend and depth order.
 
 ### 3D pipeline
 

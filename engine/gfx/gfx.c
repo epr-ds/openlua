@@ -24,6 +24,20 @@
 #define GU_LIST_BYTES 0x40000u
 #define GU_LIST_HEADROOM 4096u
 
+/* Sprites sharing a texture are accumulated in a fixed CPU buffer and
+ * submitted as one GU_TRIANGLES array.  A lone quad keeps the original
+ * four-vertex fan; longer runs expand each quad to the same two triangles,
+ * so coverage and blend order match the per-quad path. */
+#define GFX_SPRITE_QUADS 64
+#define GFX_SPRITE_STATE_BYTES 384u
+#define GFX_SPRITE_SLACK 256u
+
+typedef struct {
+    float u, v;
+    unsigned int color;
+    short x, y, z;
+} Vert;
+
 static unsigned int __attribute__((aligned(16))) gu_list[GU_LIST_BYTES / 4];
 static int gu_started = 0;
 static int list_open = 0;
@@ -31,8 +45,15 @@ static size_t list_used = 0;
 static int queued_draws = 0;         /* draws appended since the list opened */
 static int tex_cache_clean = 0;      /* no CPU pixel writes pending writeback */
 static OL_Surface *text_tex = NULL;  /* surface whose text state is current  */
+static int sprite_pipeline = 0;      /* NEAREST sprite state is current      */
+static OL_Surface *sprite_tex = NULL;/* texture image bound for sprites      */
+static Vert sprite_verts[GFX_SPRITE_QUADS * 4];
+static int sprite_quads = 0;
+static OL_Surface *sprite_batch_tex = NULL; /* pending run's texture        */
 static unsigned int clear_color = 0xFF000000;
 static void *vram_fb[2] = { NULL, NULL };
+
+static void sprite_flush(void);
 
 /*=========================================================================
  * Helpers
@@ -71,10 +92,13 @@ static void finish_list(void)
     list_used = 0;
     queued_draws = 0;
     text_tex = NULL;
+    sprite_pipeline = 0;
+    sprite_tex = NULL;
 }
 
 void gfx_flush(void)
 {
+    sprite_flush();
     finish_list();
     text_tex = NULL;
 }
@@ -107,15 +131,86 @@ static int list_reserve(size_t bytes)
     return 1;
 }
 
+/* Append the pending sprite run, re-applying the NEAREST pipeline and the
+ * texture image only when an intervening draw invalidated them.  A reserve
+ * that drains the list clears both caches, so they are tested afterwards. */
+static void sprite_flush(void)
+{
+    if (sprite_quads <= 0 || !sprite_batch_tex || !gu_started)
+        return;
+
+    OL_Surface *s = sprite_batch_tex;
+    int batched = sprite_quads > 1;
+    size_t bytes = batched
+        ? (size_t)sprite_quads * 6u * sizeof(Vert)
+        : 4u * sizeof(Vert);
+    if (!list_reserve(GFX_SPRITE_STATE_BYTES + bytes + GFX_SPRITE_SLACK)) {
+        sprite_quads = 0;
+        sprite_batch_tex = NULL;
+        return;
+    }
+
+    if (!sprite_pipeline) {
+        sceGuEnable(GU_TEXTURE_2D);
+        sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+        sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
+        sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+        sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+        sceGuTexScale(1.0f, 1.0f);
+        sceGuEnable(GU_BLEND);
+        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+        sprite_pipeline = 1;
+        text_tex = NULL;
+        sprite_tex = NULL;
+    }
+    if (sprite_tex != s) {
+        sceGuTexImage(0, s->realW, s->realH, s->realW, s->pixels);
+        sprite_tex = s;
+    }
+
+    Vert *v = (Vert *)sceGuGetMemory((unsigned int)bytes);
+    if (!v) {
+        sprite_quads = 0;
+        sprite_batch_tex = NULL;
+        return;
+    }
+    queued_draws++;
+
+    if (!batched) {
+        /* One quad keeps the original four-vertex fan and avoids the extra
+         * two vertices a triangle expansion would need.  This is the common
+         * case when sprites alternate between textures. */
+        memcpy(v, sprite_verts, bytes);
+        sceGuDrawArray(GU_TRIANGLE_FAN, GU_TEXTURE_32BITF | GU_COLOR_8888 |
+                       GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, 0, v);
+    } else {
+        /* Expand every quad to the fan's (0,1,2) + (0,2,3) triangle pair so
+         * coverage and blend order stay identical. */
+        Vert *d = v;
+        for (int q = 0; q < sprite_quads; q++) {
+            const Vert *src = &sprite_verts[q * 4];
+            *d++ = src[0]; *d++ = src[1]; *d++ = src[2];
+            *d++ = src[0]; *d++ = src[2]; *d++ = src[3];
+        }
+        sceGuDrawArray(GU_TRIANGLES, GU_TEXTURE_32BITF | GU_COLOR_8888 |
+                       GU_VERTEX_16BIT | GU_TRANSFORM_2D, sprite_quads * 6, 0, v);
+    }
+    sprite_quads = 0;
+    sprite_batch_tex = NULL;
+}
+
 /* Reserve room for a caller that appends its own sceGu commands to the
  * shared batching list.  The caller may change texture/shading state, so the
- * cached text-state binding is dropped. */
+ * cached text and sprite state is dropped. */
 int gfx_raw_begin(size_t bytes)
 {
+    sprite_flush();
     if (!list_reserve(bytes))
         return 0;
     queued_draws++;
     text_tex = NULL;
+    sprite_pipeline = 0;
+    sprite_tex = NULL;
     return 1;
 }
 
@@ -131,6 +226,10 @@ int gfx_text_begin(OL_Surface *s, size_t vertex_bytes)
     if (vertex_bytes > GU_LIST_BYTES - GU_LIST_HEADROOM -
                        GFX_TEXT_STATE_BYTES - GFX_TEXT_SLACK)
         return 0;
+
+    /* Text and sprites use different filters, so a pending sprite run must
+     * be recorded before the text state is installed. */
+    sprite_flush();
 
     /* Reserve before testing text_tex: a dirty texture writeback or a full
      * list drains the queued draws, and that invalidates the cached state. */
@@ -149,6 +248,8 @@ int gfx_text_begin(OL_Surface *s, size_t vertex_bytes)
     sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
     sceGuTexImage(0, s->realW, s->realH, s->realW, s->pixels);
     text_tex = s;
+    sprite_pipeline = 0;
+    sprite_tex = NULL;
     return 1;
 }
 
@@ -162,6 +263,7 @@ void gfx_note_draw(void)
  * the change becomes visible; the writeback itself is still deferred. */
 static void note_pixels_written(void)
 {
+    sprite_flush();
     if (queued_draws > 0)
         finish_list();
     tex_cache_clean = 0;
@@ -235,6 +337,7 @@ void gfx_clear_scene(void)
 {
     if (!gu_started)
         return;
+    sprite_flush();
     finish_list();
     if (!list_reserve(256))
         return;
@@ -247,6 +350,7 @@ void gfx_flip_scene(void)
     if (!gu_started) return;
     /* Present only after the frame's list has been consumed, then start the
      * next frame with a clear that the following draws can batch behind. */
+    sprite_flush();
     finish_list();
     sceGuSwapBuffers();
     sceDisplayWaitVblankStart();
@@ -344,6 +448,7 @@ void gfx_surface_free(OL_Surface *s)
         return;
     /* A queued draw may still reference this texture; drain the list before
      * releasing the pixels. */
+    sprite_flush();
     finish_list();
     free(s->pixels);
     free(s);
@@ -407,12 +512,6 @@ void gfx_cache_note(void)
     note_pixels_written();
 }
 
-typedef struct {
-    float u, v;
-    unsigned int color;
-    short x, y, z;
-} Vert;
-
 void gfx_blit(OL_Surface *s, int x, int y,
               int sx, int sy, int w, int h,
               int alpha, int flipX, int flipY, float angle,
@@ -456,22 +555,17 @@ void gfx_blit(OL_Surface *s, int x, int y,
     unsigned int outA = ((unsigned int)alpha * tintA + 127u) / 255u;
     unsigned int color = (outA << 24) | (tint & 0x00FFFFFFu);
 
-    if (!list_reserve(512))
-        return;
-    queued_draws++;
+    /* Queue the quad behind earlier sprites from the same texture.  A full
+     * buffer or a texture change submits the run first to keep blend order. */
+    if (sprite_quads >= GFX_SPRITE_QUADS ||
+        (sprite_quads > 0 && sprite_batch_tex != s))
+        sprite_flush();
+    if (sprite_quads == 0)
+        sprite_batch_tex = s;
 
-    sceGuEnable(GU_TEXTURE_2D);
-    sceGuTexMode(GU_PSM_8888, 0, 0, 0);
-    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
-    sceGuTexFilter(GU_NEAREST, GU_NEAREST);
-    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-    sceGuTexScale(1.0f, 1.0f);
-    sceGuEnable(GU_BLEND);
-    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-    sceGuTexImage(0, s->realW, s->realH, s->realW, s->pixels);
-    text_tex = NULL;    /* nearest-filtered sprite state supersedes text */
-
-    Vert *v = (Vert *)sceGuGetMemory(4 * sizeof(Vert));
+    /* The fan split (0,1,2) + (0,2,3) reproduced as triangles keeps the same
+     * shared diagonal, so edge coverage and blending are unchanged. */
+    Vert *v = &sprite_verts[sprite_quads * 4];
     for (int i = 0; i < 4; i++) {
         /* transform.c produces normalised UVs; the GE samples in texels. */
         v[i].u = q[i].u * (float)s->realW;
@@ -481,7 +575,5 @@ void gfx_blit(OL_Surface *s, int x, int y,
         v[i].y = (short)lrintf(q[i].y);
         v[i].z = (short)depth;
     }
-
-    sceGuDrawArray(GU_TRIANGLE_FAN, GU_TEXTURE_32BITF | GU_COLOR_8888 |
-                   GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, 0, v);
+    sprite_quads++;
 }

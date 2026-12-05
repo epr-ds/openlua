@@ -522,6 +522,18 @@ void gfx_cache_note(void)
     note_pixels_written();
 }
 
+/* Reserve the next quad slot.  A full buffer or a pending run from another
+ * surface is submitted first, keeping blend order. */
+static Vert *sprite_push(OL_Surface *s)
+{
+    if (sprite_quads >= GFX_SPRITE_QUADS ||
+        (sprite_quads > 0 && sprite_batch_tex != s))
+        sprite_flush();
+    if (sprite_quads == 0)
+        sprite_batch_tex = s;
+    return &sprite_verts[sprite_quads++ * 4];
+}
+
 void gfx_blit(OL_Surface *s, int x, int y,
               int sx, int sy, int w, int h,
               int alpha, int flipX, int flipY, float angle,
@@ -550,6 +562,70 @@ void gfx_blit(OL_Surface *s, int x, int y,
             return;
     }
 
+    unsigned int tintA = (tint >> 24) & 0xFFu;
+    unsigned int outA = ((unsigned int)alpha * tintA + 127u) / 255u;
+    unsigned int color = (outA << 24) | (tint & 0x00FFFFFFu);
+
+    /* Unit-scale, unrotated quads are exactly [x, x+w) x [y, y+h): the
+     * pivot cancels, and power-of-two padding makes the texel-space UVs
+     * identical to the normalized transform's output.  Write them direct. */
+    if (angle == 0.0f && scaleX == 1.0f && scaleY == 1.0f) {
+        Vert *v = sprite_push(s);
+        float u0 = (float)sx, u1 = (float)(sx + w);
+        float v0 = (float)sy, v1 = (float)(sy + h);
+        if (flipX) { float t = u0; u0 = u1; u1 = t; }
+        if (flipY) { float t = v0; v0 = v1; v1 = t; }
+        v[0].u = u0; v[0].v = v0;
+        v[1].u = u1; v[1].v = v0;
+        v[2].u = u1; v[2].v = v1;
+        v[3].u = u0; v[3].v = v1;
+        v[0].color = color; v[1].color = color;
+        v[2].color = color; v[3].color = color;
+        v[0].x = (short)x;         v[0].y = (short)y;
+        v[1].x = (short)(x + w);   v[1].y = (short)y;
+        v[2].x = (short)(x + w);   v[2].y = (short)(y + h);
+        v[3].x = (short)x;         v[3].y = (short)(y + h);
+        v[0].z = (short)depth; v[1].z = (short)depth;
+        v[2].z = (short)depth; v[3].z = (short)depth;
+        return;
+    }
+
+    /* Scaled but unrotated quads still cancel the pivot geometrically, but
+     * keep the generic transform's float expressions so the rounded
+     * positions match exactly. */
+    if (angle == 0.0f) {
+        Vert *v = sprite_push(s);
+        float pvx = (s->pivotSet ? (float)s->pivotX : (float)w * 0.5f) * scaleX;
+        float pvy = (s->pivotSet ? (float)s->pivotY : (float)h * 0.5f) * scaleY;
+        float dw = (float)w * scaleX;
+        float dh = (float)h * scaleY;
+        float cx = (float)x + pvx;
+        float cy = (float)y + pvy;
+        float lx0 = -pvx, lx1 = dw - pvx;
+        float ly0 = -pvy, ly1 = dh - pvy;
+        float u0 = (float)sx, u1 = (float)(sx + w);
+        float v0 = (float)sy, v1 = (float)(sy + h);
+        if (flipX) { float t = u0; u0 = u1; u1 = t; }
+        if (flipY) { float t = v0; v0 = v1; v1 = t; }
+        v[0].u = u0; v[0].v = v0;
+        v[1].u = u1; v[1].v = v0;
+        v[2].u = u1; v[2].v = v1;
+        v[3].u = u0; v[3].v = v1;
+        v[0].color = color; v[1].color = color;
+        v[2].color = color; v[3].color = color;
+        v[0].x = (short)lrintf(cx + lx0);
+        v[1].x = (short)lrintf(cx + lx1);
+        v[2].x = v[1].x;
+        v[3].x = v[0].x;
+        v[0].y = (short)lrintf(cy + ly0);
+        v[1].y = v[0].y;
+        v[2].y = (short)lrintf(cy + ly1);
+        v[3].y = v[2].y;
+        v[0].z = (short)depth; v[1].z = (short)depth;
+        v[2].z = (short)depth; v[3].z = (short)depth;
+        return;
+    }
+
     float px = s->pivotSet ? (float)s->pivotX : (float)w * 0.5f;
     float py = s->pivotSet ? (float)s->pivotY : (float)h * 0.5f;
 
@@ -573,21 +649,9 @@ void gfx_blit(OL_Surface *s, int x, int y,
     OL_BlitVertex q[4];
     ol_blit_quad(&p, q);
 
-    unsigned int tintA = (tint >> 24) & 0xFFu;
-    unsigned int outA = ((unsigned int)alpha * tintA + 127u) / 255u;
-    unsigned int color = (outA << 24) | (tint & 0x00FFFFFFu);
-
-    /* Queue the quad behind earlier sprites from the same texture.  A full
-     * buffer or a texture change submits the run first to keep blend order. */
-    if (sprite_quads >= GFX_SPRITE_QUADS ||
-        (sprite_quads > 0 && sprite_batch_tex != s))
-        sprite_flush();
-    if (sprite_quads == 0)
-        sprite_batch_tex = s;
-
     /* The fan split (0,1,2) + (0,2,3) reproduced as triangles keeps the same
      * shared diagonal, so edge coverage and blending are unchanged. */
-    Vert *v = &sprite_verts[sprite_quads * 4];
+    Vert *v = sprite_push(s);
     for (int i = 0; i < 4; i++) {
         /* transform.c produces normalised UVs; the GE samples in texels. */
         v[i].u = q[i].u * (float)s->realW;
@@ -597,7 +661,6 @@ void gfx_blit(OL_Surface *s, int x, int y,
         v[i].y = (short)lrintf(q[i].y);
         v[i].z = (short)depth;
     }
-    sprite_quads++;
 }
 
 /* Batched tile path for map.blit: tiles are axis-aligned and unscaled, so the
@@ -619,13 +682,7 @@ void gfx_blit_tiles(OL_Surface *s, const OL_TileBlit *tiles, int count,
     unsigned int color = (outA << 24) | (tint & 0x00FFFFFFu);
 
     for (int i = 0; i < count; i++) {
-        /* Same boundary rule as gfx_blit: a full buffer or a texture change
-         * submits the pending run first, keeping blend order. */
-        if (sprite_quads >= GFX_SPRITE_QUADS ||
-            (sprite_quads > 0 && sprite_batch_tex != s))
-            sprite_flush();
-        if (sprite_quads == 0)
-            sprite_batch_tex = s;
+        Vert *v = sprite_push(s);
 
         short x = tiles[i].x;
         short y = tiles[i].y;
@@ -634,7 +691,6 @@ void gfx_blit_tiles(OL_Surface *s, const OL_TileBlit *tiles, int count,
         float v0 = (float)tiles[i].sy;
         float v1 = (float)(tiles[i].sy + h);
 
-        Vert *v = &sprite_verts[sprite_quads * 4];
         v[0].u = u0; v[0].v = v0;
         v[1].u = u1; v[1].v = v0;
         v[2].u = u1; v[2].v = v1;
@@ -646,6 +702,5 @@ void gfx_blit_tiles(OL_Surface *s, const OL_TileBlit *tiles, int count,
         v[2].x = (short)(x + w); v[2].y = (short)(y + h);
         v[3].x = x;         v[3].y = (short)(y + h);
         v[0].z = 0; v[1].z = 0; v[2].z = 0; v[3].z = 0;
-        sprite_quads++;
     }
 }

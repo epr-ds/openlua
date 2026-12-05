@@ -276,6 +276,21 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- `gfx_blit` now writes axis-aligned quads straight into the sprite batch.
+  Unit-scale blits use integer destination vertices and texel-space UVs,
+  while scaled blits reuse the generic transform's float expressions so the
+  rounded positions match exactly; both skip the normalized-UV divides and,
+  at unit scale, the per-vertex `lrintf`. Rotated quads keep the existing
+  transform. A new `sprite_push` helper owns the batch-boundary rule for all
+  sprite paths. Under PPSSPP's software renderer 400 unit-scale `image.blit`
+  calls drop from 1.76 s to 1.42 s of draw CPU over 300 frames (1.36 s to
+  1.02 s with constant arguments), 400 1.5x scaled blits from 1.76 s to
+  1.51 s, and alternating two textures from 3.00 s to 2.68 s, while rotated
+  blits are unchanged. The text/mixed scene drops from 0.93 s to 0.86 s. A
+  scaling parity scene covering per-axis and fractional scales, default and
+  explicit pivots, flips, tints, alpha, sub-rects, frame sheets, z values and
+  edge clipping produced byte-identical framebuffers, along with the existing
+  cull, map, 19-metric and translucent-overlap scenes.
 - `map.blit` now appends its visible tiles straight into the shared sprite run
   through `gfx_blit_tiles` instead of calling `gfx_blit` once per tile. Tiles
   are axis-aligned, unscaled and share one surface, so the batch path writes

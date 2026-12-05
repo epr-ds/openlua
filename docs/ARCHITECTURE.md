@@ -165,7 +165,12 @@ identical. The atlas state is re-issued after any reserve that drains the list.
 
 `gfx.c` groups `gfx_blit` quads by surface in a fixed 64-quad buffer. A run
 submits one `GU_TRIANGLES` array per 64 quads, while a single quad keeps the
-four-vertex fan. `gfx_blit_tiles` appends the axis-aligned, unscaled tiles
+four-vertex fan. Axis-aligned quads bypass the generic transform: unit-scale
+quads write integer vertices and texel UVs, while scaled quads mirror the
+transform's float expressions before rounding. Surfaces are power-of-two
+padded, so these texel UVs equal the normalized values multiplied back by
+`realW`/`realH`; rotated quads keep the full pivot/rotation path.
+`gfx_blit_tiles` appends the axis-aligned, unscaled tiles
 collected by `map.blit` to the same buffer; because tiles share one surface,
 their texel UVs and vertex positions are written directly instead of rebuilding
 the pivot/rotation transform per tile. Both paths split runs at the same

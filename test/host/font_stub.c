@@ -8,6 +8,8 @@
 #include <string.h>
 
 int font_stub_blits;
+int font_stub_text_runs;
+int font_stub_text_run_glyphs;
 OL_Surface *font_stub_last_surface;
 int font_stub_last_x, font_stub_last_y;
 int font_stub_last_sx, font_stub_last_sy;
@@ -63,23 +65,35 @@ void gfx_blit(OL_Surface *s, int x, int y,
 
 /* Sub-pixel glyph blit used by PGF text.  Record the rounded destination so
  * the existing integer-oriented checks keep working. */
+void gfx_blit_text_run(OL_Surface *s, const OL_TextGlyph *glyphs, int count,
+                       float scaleX, float scaleY, unsigned int tint)
+{
+    font_stub_text_runs++;
+    font_stub_text_run_glyphs += count;
+    for (int i = 0; i < count; i++) {
+        const OL_TextGlyph *g = &glyphs[i];
+        font_stub_blits++;
+        font_stub_last_surface = s;
+        font_stub_last_fx = g->x;
+        font_stub_last_fy = g->y;
+        font_stub_last_x = (int)lrintf(g->x);
+        font_stub_last_y = (int)lrintf(g->y);
+        font_stub_last_sx = g->sx;
+        font_stub_last_sy = g->sy;
+        font_stub_last_sw = g->sw;
+        font_stub_last_sh = g->sh;
+        font_stub_last_scale_x = scaleX;
+        font_stub_last_scale_y = scaleY;
+        font_stub_last_tint = tint;
+    }
+}
+
 void gfx_blit_text(OL_Surface *s, float x, float y,
                    int sx, int sy, int sw, int sh,
                    float scaleX, float scaleY, unsigned int tint)
 {
-    font_stub_blits++;
-    font_stub_last_surface = s;
-    font_stub_last_fx = x;
-    font_stub_last_fy = y;
-    font_stub_last_x = (int)lrintf(x);
-    font_stub_last_y = (int)lrintf(y);
-    font_stub_last_sx = sx;
-    font_stub_last_sy = sy;
-    font_stub_last_sw = sw;
-    font_stub_last_sh = sh;
-    font_stub_last_scale_x = scaleX;
-    font_stub_last_scale_y = scaleY;
-    font_stub_last_tint = tint;
+    OL_TextGlyph g = { x, y, sx, sy, sw, sh };
+    gfx_blit_text_run(s, &g, 1, scaleX, scaleY, tint);
 }
 
 /* Extra surface helpers used when the image module is linked into the host

@@ -68,6 +68,13 @@ void gfx_blit(OL_Surface *s, int x, int y,
               int alpha, int flipX, int flipY, float angle,
               float scaleX, float scaleY, int z, unsigned tint);
 
+/* One glyph in a batched text run.  x/y are the destination top-left in
+ * screen pixels; sx/sy/sw/sh are the source rectangle in the atlas. */
+typedef struct OL_TextGlyph {
+    float x, y;
+    int sx, sy, sw, sh;
+} OL_TextGlyph;
+
 /* Text blit with sub-pixel placement and bilinear filtering, matching how
  * intraFont (and therefore OneLua) rasterizes PGF glyphs.  The source
  * rectangle must have at least one transparent pixel of padding in the
@@ -76,6 +83,13 @@ void gfx_blit(OL_Surface *s, int x, int y,
 void gfx_blit_text(OL_Surface *s, float x, float y,
                    int sx, int sy, int sw, int sh,
                    float scaleX, float scaleY, unsigned tint);
+
+/* Draw several glyphs from one atlas as a single GE draw array.  The whole
+ * run shares `scaleX`/`scaleY` and `tint`; glyphs are appended in order, so
+ * overlapping quads keep the same blend order as consecutive gfx_blit_text
+ * calls. */
+void gfx_blit_text_run(OL_Surface *s, const OL_TextGlyph *glyphs, int count,
+                       float scaleX, float scaleY, unsigned tint);
 
 /* Announce that a surface's pixels were changed outside gfx_surface_*.
  * The writeback is deferred to the next draw so bulk pixel writers are not

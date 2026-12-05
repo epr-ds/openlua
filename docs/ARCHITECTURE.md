@@ -102,8 +102,9 @@ software decoder (`pgf.c`, `pgf_decode.c`, `pgf_height.c` and `pgf_draw.c`); no
 Sony `sceLibFont`/`libfont.prx` is linked or required. `font.new(path, cellW,
 cellH)` describes a fixed cell grid from a PNG, and `sfont.load` accepts a
 classic SFont strip with magenta top-row separators and variable advances (or a
-fixed 95-cell sheet as a fallback). All three share the same handle table,
-print/textwidth path and `gfx_blit` renderer.
+fixed 95-cell sheet as a fallback). All three share the same handle table and
+print/textwidth path; PGF glyphs use the batched text renderer while PNG/SFont
+glyphs use `gfx_blit`.
 
 The font code is split by responsibility. `font.c` owns the handle table and
 the PGF/PNG/SFont loaders, `font_atlas.c` lazily repacks sheets into <=512 px
@@ -112,8 +113,9 @@ textures, `font_draw.c` implements glyph/string drawing and measurement, and
 side, `pgf.c` parses the container and builds the atlas, `pgf_decode.c` holds
 the bounds-checked bit readers/record and RLE decoders, `pgf_height.c`
 reproduces OneLua's loader-time height simulation, and `pgf_draw.c` renders
-glyphs and baked shadows through `gfx_blit_text`. The split is internal:
-`font_internal.h` and `pgf_internal.h` are the only cross-module interfaces.
+glyphs and baked shadows through batched text runs (`gfx_blit_text_run`). The
+split is internal: `font_internal.h` and `pgf_internal.h` are the only
+cross-module interfaces.
 
 PGF loading parses the container's metric and index tables, reads printable
 ASCII (`0x20`..`0x7E`) 4-bit coverage bitmaps with a bounds-checked LSB-first
@@ -152,8 +154,12 @@ CPU-written textures are ordered against queued draws with a lazy dirty flag.
 The `gfx_surface_*` mutators and `gfx_cache_note` drain any queued draw before
 pixels change, then mark the cache dirty; the next draw performs one
 `sceKernelDcacheWritebackAll()` before opening the list that samples the new
-pixels. Consecutive `gfx_blit_text` calls reuse the atlas texture, filter,
-wrap and blend state until another draw type changes it.
+pixels. `gfx_batch.c` collects a PGF text run into one `GU_SPRITES` array per
+chunk (up to 64 glyphs), shares the atlas texture/filter/wrap/blend state
+across the run, and streams longer strings through a fixed stack buffer without
+per-frame allocation. `gfx_blit_text` routes single glyphs through the same
+batched path, so clipping, quarter-texel UVs and sub-pixel placement stay
+identical. The atlas state is re-issued after any reserve that drains the list.
 
 ### 3D pipeline
 

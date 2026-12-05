@@ -31,6 +31,44 @@ static void pgf_blit_glyph(OL_PgfFont *f, float x, float y, int idx,
                   scale, scale, tint);
 }
 
+/* One text run shares the sheet, tint and scale, so collect its glyphs and
+ * submit them as a single batched array.  The fixed stack buffer keeps long
+ * strings streaming in bounded chunks without per-frame allocation. */
+#define PGF_RUN_MAX 64
+
+typedef struct {
+    OL_Surface *sheet;
+    unsigned int tint;
+    float scaleX, scaleY;
+    int count;
+    OL_TextGlyph glyphs[PGF_RUN_MAX];
+} PgfTextRun;
+
+static void pgf_run_flush(PgfTextRun *run)
+{
+    if (run->count <= 0)
+        return;
+    gfx_blit_text_run(run->sheet, run->glyphs, run->count,
+                      run->scaleX, run->scaleY, run->tint);
+    run->count = 0;
+}
+
+static void pgf_run_add(PgfTextRun *run, float x, float y,
+                        int sx, int sy, int sw, int sh)
+{
+    if (sw <= 0 || sh <= 0)
+        return;
+    if (run->count >= PGF_RUN_MAX)
+        pgf_run_flush(run);
+    OL_TextGlyph *g = &run->glyphs[run->count++];
+    g->x = x;
+    g->y = y;
+    g->sx = sx;
+    g->sy = sy;
+    g->sw = sw;
+    g->sh = sh;
+}
+
 void pgf_draw_glyph(OL_PgfFont *font, int x, int y, unsigned char c,
                     unsigned int tint)
 {
@@ -90,6 +128,13 @@ float pgf_draw_text_scaled_f(OL_PgfFont *font, float x, float y,
     float pen = x;
     float lineY = y;
 
+    PgfTextRun run;
+    run.sheet = font->sheet;
+    run.tint = tint;
+    run.scaleX = scale;
+    run.scaleY = scale;
+    run.count = 0;
+
     for (size_t i = 0; text[i]; i++) {
         unsigned char ch = (unsigned char)text[i];
         if (ch == '\n') {
@@ -102,10 +147,13 @@ float pgf_draw_text_scaled_f(OL_PgfFont *font, float x, float y,
             float gx = pen + (float)font->shiftX[idx] * scale;
             float gy = lineY + (float)font->baseline -
                        (float)font->shiftY[idx] * scale;
-            pgf_blit_glyph(font, gx, gy, idx, tint, scale);
+            pgf_run_add(&run, gx, gy,
+                        font->atlasX[idx], font->atlasY[idx],
+                        font->glyphW[idx], font->glyphH[idx]);
             pen += (float)font->advance[idx] * 0.25f * scale;
         }
     }
+    pgf_run_flush(&run);
     return pen;
 }
 
@@ -159,6 +207,13 @@ void pgf_draw_shadow_text_scaled_f(OL_PgfFont *font, float x, float y,
     float pen = x;
     float lineY = y;
 
+    PgfTextRun run;
+    run.sheet = font->sheet;
+    run.tint = tint;
+    run.scaleX = scale * f;
+    run.scaleY = scale * f;
+    run.count = 0;
+
     for (size_t i = 0; text[i]; i++) {
         unsigned char ch = (unsigned char)text[i];
         if (ch == '\n') {
@@ -172,14 +227,15 @@ void pgf_draw_shadow_text_scaled_f(OL_PgfFont *font, float x, float y,
                 float gx = pen + (float)font->shadowShiftX[idx] * scale * f;
                 float gy = lineY + (float)font->baseline -
                            (float)font->shadowShiftY[idx] * scale * f;
-                gfx_blit_text(font->sheet, gx, gy,
-                              font->shadowAtlasX[idx], font->shadowAtlasY[idx],
-                              font->shadowW[idx], font->shadowH[idx],
-                              scale * f, scale * f, tint);
+                pgf_run_add(&run, gx, gy,
+                            font->shadowAtlasX[idx],
+                            font->shadowAtlasY[idx],
+                            font->shadowW[idx], font->shadowH[idx]);
             }
             pen += (float)font->advance[idx] * 0.25f * scale;
         }
     }
+    pgf_run_flush(&run);
 }
 
 void pgf_draw_shadow_text_scaled(OL_PgfFont *font, int x, int y,

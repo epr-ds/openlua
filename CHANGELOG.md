@@ -276,6 +276,16 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- PGF text runs are submitted as one GE draw array instead of one per glyph.
+  `engine/gfx/gfx_batch.c` collects up to 64 glyphs per `GU_SPRITES` array,
+  shares the linear-filtered atlas state, and streams longer strings through a
+  fixed stack buffer without per-frame allocation. `gfx_blit_text` routes
+  single glyphs through the same path, so clipping, quarter-texel UVs,
+  sub-pixel placement and shadow ordering are unchanged. Under PPSSPP's
+  software renderer the text-heavy 300-frame draw CPU time drops from 2.50 s
+  to 1.13 s and the mixed benchmark from 1.40 s to 1.06 s. The 480x272 parity
+  scene and all 19 metrics stay byte-identical, and the 600-frame benchmark
+  remains at the 60 fps vblank cap (~10.0 s).
 - Font code is split into focused modules without changing behavior.
   `font.c` owns the handle table and loaders, `font_atlas.c` lazily repacks
   sheets, `font_draw.c` implements drawing and measurement, and `font_lua.c`

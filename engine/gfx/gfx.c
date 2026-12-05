@@ -9,6 +9,7 @@
 #include <psputils.h>
 
 #include "gfx.h"
+#include "gfx_internal.h"
 #include "transform.h"
 
 #include <math.h>
@@ -116,6 +117,44 @@ int gfx_raw_begin(size_t bytes)
     queued_draws++;
     text_tex = NULL;
     return 1;
+}
+
+/* Worst-case bytes for the linear-texture state block plus the
+ * sceGuGetMemory alignment header. */
+#define GFX_TEXT_STATE_BYTES 384u
+#define GFX_TEXT_SLACK       256u
+
+int gfx_text_begin(OL_Surface *s, size_t vertex_bytes)
+{
+    if (!gu_started || !s || !s->pixels)
+        return 0;
+    if (vertex_bytes > GU_LIST_BYTES - GU_LIST_HEADROOM -
+                       GFX_TEXT_STATE_BYTES - GFX_TEXT_SLACK)
+        return 0;
+
+    /* Reserve before testing text_tex: a dirty texture writeback or a full
+     * list drains the queued draws, and that invalidates the cached state. */
+    if (!list_reserve(GFX_TEXT_STATE_BYTES + vertex_bytes + GFX_TEXT_SLACK))
+        return 0;
+    if (text_tex == s)
+        return 1;
+
+    sceGuEnable(GU_TEXTURE_2D);
+    sceGuTexMode(GU_PSM_8888, 0, 0, 0);
+    sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
+    sceGuTexFilter(GU_LINEAR, GU_LINEAR);
+    sceGuTexWrap(GU_CLAMP, GU_CLAMP);
+    sceGuTexScale(1.0f, 1.0f);
+    sceGuEnable(GU_BLEND);
+    sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
+    sceGuTexImage(0, s->realW, s->realH, s->realW, s->pixels);
+    text_tex = s;
+    return 1;
+}
+
+void gfx_note_draw(void)
+{
+    queued_draws++;
 }
 
 /* Called before the CPU changes an existing surface.  Queued draws that were
@@ -374,12 +413,6 @@ typedef struct {
     short x, y, z;
 } Vert;
 
-typedef struct {
-    float u, v;
-    unsigned int color;
-    float x, y, z;
-} TextVert;
-
 void gfx_blit(OL_Surface *s, int x, int y,
               int sx, int sy, int w, int h,
               int alpha, int flipX, int flipY, float angle,
@@ -451,63 +484,4 @@ void gfx_blit(OL_Surface *s, int x, int y,
 
     sceGuDrawArray(GU_TRIANGLE_FAN, GU_TEXTURE_32BITF | GU_COLOR_8888 |
                    GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, 0, v);
-}
-
-/* Glyph/text blit that mirrors intraFont's setup: float vertices keep the
- * sub-pixel pen position, bilinear filtering resolves scaled edges, and the
- * quarter-texel UV bleed lets the filter fade into the one-pixel transparent
- * padding around each atlas cell. */
-void gfx_blit_text(OL_Surface *s, float x, float y,
-                   int sx, int sy, int sw, int sh,
-                   float scaleX, float scaleY, unsigned int tint)
-{
-    if (!gu_started || !s || !s->pixels) return;
-    if (sx < 0) { sw += sx; sx = 0; }
-    if (sy < 0) { sh += sy; sy = 0; }
-    if (sx >= s->w || sy >= s->h) return;
-    if (sx + sw > s->w) sw = s->w - sx;
-    if (sy + sh > s->h) sh = s->h - sy;
-    if (sw <= 0 || sh <= 0) return;
-    if (scaleX <= 0.0f || scaleY <= 0.0f) return;
-
-    float u0 = (float)sx - 0.25f;
-    float v0 = (float)sy - 0.25f;
-    float u1 = (float)(sx + sw) + 0.25f;
-    float v1 = (float)(sy + sh) + 0.25f;
-    float x1 = x + (float)sw * scaleX;
-    float y1 = y + (float)sh * scaleY;
-
-    /* Text state only depends on the atlas; share it across every glyph of
-     * the run instead of re-issuing the texture setup per glyph.  Reserve
-     * before testing the cache: the reserve may drain the list (for a dirty
-     * texture or a full buffer) and that invalidates the state. */
-    if (!list_reserve(128))
-        return;
-    if (text_tex != s) {
-        if (!list_reserve(384))
-            return;
-        sceGuEnable(GU_TEXTURE_2D);
-        sceGuTexMode(GU_PSM_8888, 0, 0, 0);
-        sceGuTexFunc(GU_TFX_MODULATE, GU_TCC_RGBA);
-        sceGuTexFilter(GU_LINEAR, GU_LINEAR);
-        sceGuTexWrap(GU_CLAMP, GU_CLAMP);
-        sceGuTexScale(1.0f, 1.0f);
-        sceGuEnable(GU_BLEND);
-        sceGuBlendFunc(GU_ADD, GU_SRC_ALPHA, GU_ONE_MINUS_SRC_ALPHA, 0, 0);
-        sceGuTexImage(0, s->realW, s->realH, s->realW, s->pixels);
-        text_tex = s;
-    }
-    queued_draws++;
-
-    TextVert *v = (TextVert *)sceGuGetMemory(2 * sizeof(TextVert));
-    v[0].u = u0; v[0].v = v0; v[0].x = x;  v[0].y = y;  v[0].z = 0.0f;
-    v[1].u = u1; v[1].v = v1; v[1].x = x1; v[1].y = y1; v[1].z = 0.0f;
-    v[0].color = tint;
-    v[1].color = tint;
-
-    /* GU_SPRITES matches intraFont's primitive and fill rule: a pixel
-     * centre on the left/top edge belongs to the sprite, so a glyph whose
-     * scaled origin lands exactly on .5 keeps its faint edge column/row. */
-    sceGuDrawArray(GU_SPRITES, GU_TEXTURE_32BITF | GU_COLOR_8888 |
-                   GU_VERTEX_32BITF | GU_TRANSFORM_2D, 2, 0, v);
 }

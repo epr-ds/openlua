@@ -9,6 +9,7 @@
 #include "engine/font/font.h"
 
 #include <stdio.h>
+#include <string.h>
 
 static int checks;
 static int fails;
@@ -23,6 +24,8 @@ static void check(int cond, const char *msg)
 }
 
 extern int font_stub_blits;
+extern int font_stub_text_runs;
+extern int font_stub_text_run_glyphs;
 extern OL_Surface *font_stub_last_surface;
 extern int font_stub_last_x, font_stub_last_y;
 extern int font_stub_last_sx, font_stub_last_sy;
@@ -74,9 +77,15 @@ int main(int argc, char **argv)
     /* Row-major glyphs: every cell has a one-pixel transparent border, so
      * 'A' starts at (1,1) and 'B' follows it. */
     int before = font_stub_blits;
+    int runs_before = font_stub_text_runs;
+    int glyphs_before = font_stub_text_run_glyphs;
     int endx = font_draw_text(f, 10, 20, "AB", 0xFFFFFFFFu);
     check(endx == 22, "draw_text returns the final X cursor");
     check(font_stub_blits == before + 2, "draw_text emits one blit per glyph");
+    check(font_stub_text_runs == runs_before + 1,
+          "draw_text submits one batched run");
+    check(font_stub_text_run_glyphs == glyphs_before + 2,
+          "the batched run carries both glyphs");
     check(font_stub_last_surface && font_stub_last_surface->w <= 512 &&
           font_stub_last_surface->h <= 512,
           "atlas stays within the 512px GE texture limit");
@@ -95,6 +104,19 @@ int main(int argc, char **argv)
           "'A' starts inside the atlas border");
     check(font_stub_last_x == 11 && font_stub_last_y == 24,
           "single glyph applies bearing and baseline");
+
+    /* Runs are streamed in fixed-size chunks, so a 65-glyph string needs two
+     * batched submissions but still draws every glyph in order. */
+    char longtext[66];
+    memset(longtext, 'A', 65);
+    longtext[65] = '\0';
+    runs_before = font_stub_text_runs;
+    glyphs_before = font_stub_text_run_glyphs;
+    font_draw_text(f, 0, 0, longtext, 0xFFFFFFFFu);
+    check(font_stub_text_runs == runs_before + 2,
+          "long text splits into fixed-size batched runs");
+    check(font_stub_text_run_glyphs == glyphs_before + 65,
+          "chunked runs keep every glyph");
 
     /* RLE expansion: pixel value is (x + y) & 15, stored as 4-bit coverage. */
     check(atlas_pixel(0, 0) == 0x00FFFFFFu,

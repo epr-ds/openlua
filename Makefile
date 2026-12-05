@@ -58,6 +58,7 @@ OBJS = engine/core/main.o \
 	engine/core/stb_impl.o \
 	engine/net/net.o \
 	engine/gfx/gfx.o \
+	engine/gfx/gfx_batch.o \
 	engine/gfx/gfx3d.o \
 	engine/gfx/splash.o \
 	engine/gfx/transform.o \

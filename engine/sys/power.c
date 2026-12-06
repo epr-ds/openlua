@@ -13,12 +13,21 @@
  * requests standby, the closest safe public operation; a true shutdown still
  * needs the PSP's hardware power switch.  The suspend/standby requests are
  * deliberately absent from the PPSSPP demo; host builds use no-op stubs.
+ *
+ * OpenLua also requests a deterministic boot clock.  Firmware defaults to
+ * 222/111 MHz; the post-3.50 official maximum is 333/166, which is what this
+ * engine uses unless OPENLUA_DEFAULT_CPU_MHZ overrides it.  Setting the macro
+ * to 0 leaves the firmware/CFW GAME clock untouched.
  */
 
 #include "engine/sys/power.h"
 #include "engine/core/olreg.h"
 
 #include <lauxlib.h>
+
+#ifndef OPENLUA_DEFAULT_CPU_MHZ
+#define OPENLUA_DEFAULT_CPU_MHZ 333
+#endif
 
 #if defined(__PSP__)
 #include <psppower.h>
@@ -34,6 +43,23 @@ static int scePowerTick(int type)      { (void)type; return 0; }
 static int scePowerRequestSuspend(void) { return 0; }
 static int scePowerRequestStandby(void) { return 0; }
 #endif
+
+void power_set_default_clock(void)
+{
+#if defined(__PSP__)
+    int cpu = OPENLUA_DEFAULT_CPU_MHZ;
+    int bus;
+
+    if (cpu <= 0)
+        return;                 /* 0 = respect the firmware/CFW clock */
+    if (cpu > 333)
+        cpu = 333;
+    bus = cpu / 2;
+    if (bus < 1)
+        bus = 1;
+    (void)scePowerSetClockFrequency(cpu, cpu, bus);
+#endif
+}
 
 static int l_plugged(lua_State *L)
 {

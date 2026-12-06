@@ -276,6 +276,13 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- OpenLua now requests the post-3.50 official maximum clock at boot:
+  333 MHz CPU / 333 MHz PLL / 166 MHz bus via `scePowerSetClockFrequency()`.
+  Firmware and CFW otherwise leave homebrew at 222/111, which made every
+  CPU-side cost about 50% higher; `os.cpu()` remains the runtime override and
+  `make DEFAULT_CPU_MHZ=222` restores the old default. `DEFAULT_CPU_MHZ=0`
+  leaves the firmware/CFW "GAME" clock untouched. The change does not alter
+  rendering, so pixel output is unchanged.
 - `gfx_blit` now writes axis-aligned quads straight into the sprite batch.
   Unit-scale blits use integer destination vertices and texel-space UVs,
   while scaled blits reuse the generic transform's float expressions so the

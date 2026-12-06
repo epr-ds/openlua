@@ -118,7 +118,11 @@ OBJS = engine/core/main.o \
 
 INCDIR = . $(LUADIR) $(STBDIR) $(MINIZDIR) $(BZIP2DIR)
 
-CFLAGS = -O2 -G0 -Wall
+# Boot clock: 333/333/166 matches the post-3.50 official maximum.  Build
+# with DEFAULT_CPU_MHZ=222 for the old default, or 0 to leave the firmware or
+# CFW "GAME" clock untouched.
+DEFAULT_CPU_MHZ ?= 333
+CFLAGS = -O2 -G0 -Wall -DOPENLUA_DEFAULT_CPU_MHZ=$(DEFAULT_CPU_MHZ)
 ASFLAGS = $(CFLAGS)
 LDFLAGS = -L.
 

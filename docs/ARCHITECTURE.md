@@ -539,6 +539,15 @@ or failed `statvfs()` becomes `nil`, which is how PPSSPP and hosts without the
 volume are reported. `os.password()` returns `""`; the public user-mode PSPSDK
 has no parental-password query.
 
+`power_set_default_clock()` runs once at boot and requests the post-3.50
+official maximum through `scePowerSetClockFrequency(333, 333, 166)`, so the
+engine does not inherit the firmware/CFW 222/111 default or depend on the
+launcher's "GAME" clock setting. `os.cpu(mhz)` still changes the CPU clock at
+runtime and reports the current value. Build with `make DEFAULT_CPU_MHZ=222`
+to restore the old default, or `DEFAULT_CPU_MHZ=0` to leave the firmware/CFW
+clock untouched; the value is compiled in as `OPENLUA_DEFAULT_CPU_MHZ` and
+`engine/sys/power.c` falls back to 333 when the macro is absent.
+
 `os.message`, `os.messagebox`, `os.initprx`, `os.stopprx` and `os.requiere`
 are deliberate stubs in this pass. They validate the OneLua argument shape and
 return the documented failure/no-selection values without opening a utility

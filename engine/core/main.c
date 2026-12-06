@@ -278,6 +278,8 @@ int main(int argc, char **argv)
     // boot trace initialized
     debug_note("boot: main");
     setup_callbacks();
+    power_set_default_clock();
+    debug_note("boot: clock policy applied");
     chdir_to_appdir(argc > 0 ? argv[0] : NULL);
     debug_note("boot: gfx init...");
     flash_write("boot:gfx   ", 12);

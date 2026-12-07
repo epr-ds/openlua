@@ -67,9 +67,25 @@ static int olfs_stat_ok(const char *path, unsigned int *attr, long *size)
     return 0;
 }
 
-int olfs_exists(const char *path)
+/* Real PSP firmware is stricter than PPSSPP about trailing slashes in
+ * sceIoGetstat()/sceIoDopen() paths.  Keep device roots such as "ms0:/"
+ * intact, but drop the redundant separator elsewhere. */
+static void olfs_clean_path(const char *path, char *out, unsigned int cap)
 {
-    return olfs_stat_ok(path, NULL, NULL) == 0;
+    size_t len;
+
+    if (!out || cap == 0)
+        return;
+    len = strlen(path);
+    if (len >= cap)
+        len = cap - 1;
+    memcpy(out, path, len);
+    out[len] = '\0';
+    while (len > 1 && out[len - 1] == '/') {
+        if (len >= 3 && out[len - 2] == ':')
+            break;                 /* ms0:/, ef0:/ */
+        out[--len] = '\0';
+    }
 }
 
 /* Some FAT/emulator layers report a directory without FIO_S_IFDIR in
@@ -84,21 +100,73 @@ static int olfs_probe_dir(const char *path)
     return 1;
 }
 
+/* OneLua's files.exists() probes with dopen/open instead of stat.  Real
+ * hardware can reject sceIoGetstat() on relative or trailing-slash paths
+ * that dopen/open accept, which made files.exists("modules/lib/") fail
+ * even though the directory was present. */
+static int olfs_probe_file(const char *path)
+{
+    int fd = sceIoOpen(path, OL_O_RDONLY, 0);
+    if (fd < 0)
+        return 0;
+    sceIoClose(fd);
+    return 1;
+}
+
+int olfs_exists(const char *path)
+{
+    char clean[512];
+    const char *probe;
+    int changed;
+
+    if (olfs_stat_ok(path, NULL, NULL) == 0)
+        return 1;
+
+    olfs_clean_path(path, clean, sizeof(clean));
+    changed = strcmp(clean, path) != 0;
+    if (changed && olfs_stat_ok(clean, NULL, NULL) == 0)
+        return 1;
+
+    /* OneLua probes with dopen/open.  Do that only after stat fails, so the
+     * common case stays a single syscall. */
+    probe = changed ? clean : path;
+    if (olfs_probe_dir(probe) || olfs_probe_file(probe))
+        return 1;
+    return changed && (olfs_probe_dir(path) || olfs_probe_file(path));
+}
+
 int olfs_isdir(const char *path)
 {
+    char clean[512];
     unsigned int a;
-    if (olfs_stat_ok(path, &a, NULL) != 0)
-        return 0;
-    if (FIO_S_ISDIR(a))
+    const char *probe;
+    int changed;
+
+    if (olfs_stat_ok(path, &a, NULL) == 0 && FIO_S_ISDIR(a))
         return 1;
-    return olfs_probe_dir(path);
+
+    olfs_clean_path(path, clean, sizeof(clean));
+    changed = strcmp(clean, path) != 0;
+    if (changed && olfs_stat_ok(clean, &a, NULL) == 0 && FIO_S_ISDIR(a))
+        return 1;
+
+    probe = changed ? clean : path;
+    if (olfs_probe_dir(probe))
+        return 1;
+    return changed && olfs_probe_dir(path);
 }
 
 long olfs_size(const char *path)
 {
+    char clean[512];
     long s = -1;
-    olfs_stat_ok(path, NULL, &s);
-    return s;
+
+    if (olfs_stat_ok(path, NULL, &s) == 0)
+        return s;
+    olfs_clean_path(path, clean, sizeof(clean));
+    if (strcmp(clean, path) != 0 && olfs_stat_ok(clean, NULL, &s) == 0)
+        return s;
+    return -1;
 }
 
 int olfs_mkdir(const char *path)
@@ -276,11 +344,13 @@ int olfs_list(const char *dir, OLEntry *out, int n, int *outn, int *trunc)
 {
     int fd, i = 0;
     SceIoDirent d;
+    char clean[512];
 
     if (outn) *outn = 0;
     if (trunc) *trunc = 0;
 
-    fd = sceIoDopen(dir);
+    olfs_clean_path(dir, clean, sizeof(clean));
+    fd = sceIoDopen(clean);
     if (fd < 0)
         return -1;
 
@@ -291,7 +361,7 @@ int olfs_list(const char *dir, OLEntry *out, int n, int *outn, int *trunc)
         if (!strcmp(d.d_name, ".") || !strcmp(d.d_name, ".."))
             continue;
         memset(&out[i], 0, sizeof(out[i]));
-        if (fill_entry_path(&out[i], dir, d.d_name) != 0) {
+        if (fill_entry_path(&out[i], clean, d.d_name) != 0) {
             if (trunc) *trunc = 1;
             continue;
         }

@@ -386,6 +386,14 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   networking) to the project board.
 
 ### Fixed
+- `files.exists()` now survives real-PSP path handling that PPSSPP does not
+  model: `sceIoGetstat("modules/lib/")` can be rejected even when the directory
+  is present. Existence checks retry without the trailing slash, then fall back
+  to `sceIoDopen()`/`sceIoOpen()` as OneLua does; size and directory probes and
+  `files.list` use the same cleaned path. This fixes
+  `ScriptLoader: directory 'modules/lib/' does not exist` when booting Halo Zero
+  Infinity on a PSP 1000 (6.61 PRO-C), while keeping the stat fast path a single
+  syscall for normal paths.
 - Mono output no longer reaches the hardware as stereo, which is what still
   garbled music after the 0.1.9 audio rework. `pspaudio.h` declares
   `PSP_AUDIO_FORMAT_MONO` as an `enum`, so the `#ifndef` fallback was always

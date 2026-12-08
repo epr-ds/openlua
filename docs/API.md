@@ -154,6 +154,7 @@ facings. The explicit `set` argument is an OpenLua extension; OneLua's
 | `draw.line(x1, y1, x2, y2, color)` | Line. |
 | `draw.rect(x, y, w, h, color)` | Outlined rectangle. |
 | `draw.fillrect(x, y, w, h, color)` | Filled rectangle. |
+| `draw.fillrects(rects [, count])` | Filled rectangles from a flat `x,y,w,h,color` array. `count` defaults to `#rects / 5`; each entry draws exactly like `draw.fillrect`, in array order. |
 | `draw.gradrect(x, y, w, h, tl, tr, br, bl)` | Filled rectangle with a colour per corner (ABGR). Missing corners default clockwise; an all-transparent call draws nothing. |
 | `draw.circle(x, y, radius, color [, sections])` | Outlined circle; `sections` defaults to 30. |
 | `draw.print(x, y, text [, color])` | Draw text with the current default font at scale 1.0; returns the final cursor X. |

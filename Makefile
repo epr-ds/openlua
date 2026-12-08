@@ -122,7 +122,11 @@ INCDIR = . $(LUADIR) $(STBDIR) $(MINIZDIR) $(BZIP2DIR)
 # with DEFAULT_CPU_MHZ=222 for the old default, or 0 to leave the firmware or
 # CFW "GAME" clock untouched.
 DEFAULT_CPU_MHZ ?= 333
-CFLAGS = -O2 -G0 -Wall -DOPENLUA_DEFAULT_CPU_MHZ=$(DEFAULT_CPU_MHZ)
+# Set PERF=1 to log frame pacing to openlua.log (fps, GE sync and vblank wait
+# per frame).  Off by default; release builds compile the counters out.
+PERF ?= 0
+CFLAGS = -O2 -G0 -Wall -DOPENLUA_DEFAULT_CPU_MHZ=$(DEFAULT_CPU_MHZ) \
+         -DOPENLUA_PERF_LOG=$(PERF)
 ASFLAGS = $(CFLAGS)
 LDFLAGS = -L.
 

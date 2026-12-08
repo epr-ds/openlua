@@ -5,6 +5,7 @@
 
 #include "draw.h"
 #include "gfx.h"
+#include "gfx_internal.h"
 #include "../core/olreg.h"
 #include "../font/font.h"
 
@@ -77,16 +78,10 @@ void ol_fill_rect(int x, int y, int w, int h, unsigned int color)
 {
     if (w <= 0 || h <= 0)
         return;
-    if (!v_begin(256))
-        return;
-    VertC *v = alloc_verts(4);
-    if (!v)
-        return;
-    set_vert(&v[0], x, y, color);
-    set_vert(&v[1], x + w, y, color);
-    set_vert(&v[2], x + w, y + h, color);
-    set_vert(&v[3], x, y + h, color);
-    sceGuDrawArray(GU_TRIANGLE_FAN, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 4, 0, v);
+    /* Coalesced with neighbouring rects into one untextured triangle list;
+     * gfx.c records any pending sprite run first, so this remains blend-
+     * ordered with the surrounding textured draws. */
+    gfx_prim_rect(x, y, w, h, color);
 }
 
 static void draw_circle_impl(int x, int y, int radius, unsigned int color,
@@ -173,6 +168,7 @@ void ol_grad_rect(int x, int y, int w, int h,
 static int l_line(lua_State *L);
 static int l_rect(lua_State *L);
 static int l_fillrect(lua_State *L);
+static int l_fillrects(lua_State *L);
 static int l_circle(lua_State *L);
 static int l_gradrect(lua_State *L);
 static int l_print(lua_State *L);
@@ -198,6 +194,42 @@ static int l_fillrect(lua_State *L)
     ol_fill_rect((int)luaL_checkinteger(L, 1), (int)luaL_checkinteger(L, 2),
                  (int)luaL_checkinteger(L, 3), (int)luaL_checkinteger(L, 4),
                  (unsigned int)luaL_checkinteger(L, 5));
+    return 0;
+}
+
+/* draw.fillrects(rects [, count]) - batch N flat rects in one Lua call.
+ * `rects` is a flat array of x, y, w, h, colour (5 entries per rect) and
+ * `count` limits how many to draw when the table is reused as a scratch
+ * buffer. Filling the same triangle run as draw.fillrect keeps draw order
+ * and blending identical; only the per-call Lua/C boundary cost vanishes.
+ * A radar or scanline disc with a few hundred 1px strips drops from one
+ * interpreted call per strip to one table walk in C. */
+static int l_fillrects(lua_State *L)
+{
+    luaL_checktype(L, 1, LUA_TTABLE);
+
+    lua_Integer rects = (lua_Integer)lua_objlen(L, 1) / 5;
+    if (!lua_isnoneornil(L, 2)) {
+        lua_Integer count = luaL_checkinteger(L, 2);
+        if (count >= 0 && count < rects)
+            rects = count;
+    }
+
+    for (lua_Integer i = 0; i < rects; i++) {
+        int base = (int)(i * 5) + 1;
+        lua_rawgeti(L, 1, base);
+        lua_rawgeti(L, 1, base + 1);
+        lua_rawgeti(L, 1, base + 2);
+        lua_rawgeti(L, 1, base + 3);
+        lua_rawgeti(L, 1, base + 4);
+        int x = (int)lua_tointeger(L, -5);
+        int y = (int)lua_tointeger(L, -4);
+        int w = (int)lua_tointeger(L, -3);
+        int h = (int)lua_tointeger(L, -2);
+        unsigned int color = (unsigned int)lua_tointeger(L, -1);
+        lua_pop(L, 5);
+        ol_fill_rect(x, y, w, h, color);
+    }
     return 0;
 }
 
@@ -243,6 +275,7 @@ static const luaL_Reg draw_funcs[] = {
     { "line",     l_line },
     { "rect",     l_rect },
     { "fillrect", l_fillrect },
+    { "fillrects", l_fillrects },
     { "gradrect", l_gradrect },
     { "circle",   l_circle },
     { "print",    l_print },

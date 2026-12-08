@@ -6,6 +6,7 @@
 
 #include "gfx3d.h"
 #include "gfx.h"
+#include "gfx_internal.h"
 
 #include <math.h>
 
@@ -241,6 +242,8 @@ void gfx3d_draw_batch(const OL_3DVertex *vertices, int count,
         return;
 
     gfx_flush();   /* 3D batches own a raw list */
+    if (texture && texture->pixels)
+        gfx_texture_prepare(texture);
     sceGuStart(GU_DIRECT, gfx_list());
     set_3d_state();
     apply_camera();
@@ -273,6 +276,8 @@ void gfx3d_draw_batch(const OL_3DVertex *vertices, int count,
             sceGuTexFilter(GU_LINEAR, GU_LINEAR);
         else
             sceGuTexFilter(GU_NEAREST, GU_NEAREST);
+        sceGuTexMode(GU_PSM_8888, 0, 0,
+                     texture->swizzled ? GU_TRUE : GU_FALSE);
         sceGuTexImage(0, texture->realW, texture->realH,
                       texture->realW, texture->pixels);
     } else {

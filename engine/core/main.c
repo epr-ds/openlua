@@ -2,6 +2,7 @@
 #include <pspdisplay.h>
 #include <pspdebug.h>
 #include <pspgu.h>
+#include <psppower.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -117,10 +118,88 @@ static int l_screen_clear(lua_State *L)
 static int l_screen_flip(lua_State *L)
 {
     static int frames = 0;
+#if OPENLUA_PERF_LOG
+    static unsigned long long window_start_us;
+    static unsigned long long sync_total_us;
+    static unsigned long long finish_total_us;
+    static unsigned long long vblank_total_us;
+    static unsigned long long flip_total_us;
+    static unsigned long long draw_total;
+    static unsigned long long sync_count;
+    static unsigned long long wb_count;
+    static unsigned long long note_count;
+    static unsigned int window_max_sync_us;
+    static int window_frames;
+    unsigned long long flip_start_us = (unsigned long long)sceKernelGetSystemTimeWide();
+#endif
     sound_pump();          /* feed audio once per frame (OneLua-style: pumped in flip) */
     gfx_flip_scene();
+#if OPENLUA_PERF_LOG
+    {
+        OL_PerfSample ps;
+        unsigned long long now = (unsigned long long)sceKernelGetSystemTimeWide();
+        gfx_perf_take(&ps);
+        draw_total += ps.draws;
+        sync_total_us += ps.sync_us;
+        finish_total_us += ps.finish_us;
+        vblank_total_us += ps.vblank_us;
+        sync_count += ps.syncs;
+        wb_count += ps.writebacks;
+        note_count += ps.pixel_notes;
+        if (ps.max_sync_us > window_max_sync_us)
+            window_max_sync_us = ps.max_sync_us;
+        flip_total_us += now - flip_start_us;
+        if (window_start_us == 0)
+            window_start_us = flip_start_us;
+        if (++window_frames == 120) {
+            unsigned long long span = now - window_start_us;
+            unsigned long span_ms = span ? (unsigned long)(span / 1000) : 0;
+            unsigned long fps10 = span ? (unsigned long)(1200000000ULL / span) : 0;
+            char line[256];
+
+            snprintf(line, sizeof(line),
+                     "perf: 120f %lums fps=%lu.%lu draw=%lu syncs=%lu "
+                     "wb=%lu notes=%lu flip=%lu.%lums sync=%lu.%lums "
+                     "max=%lu.%lums fin=%lu.%lums vblank=%lu.%lums "
+                     "cpu=%d bus=%d",
+                     span_ms, fps10 / 10, fps10 % 10,
+                     (unsigned long)(draw_total / 120),
+                     (unsigned long)(sync_count / 120),
+                     (unsigned long)(wb_count),
+                     (unsigned long)(note_count),
+                     (unsigned long)(flip_total_us / 12000),
+                     (unsigned long)((flip_total_us / 1200) % 10),
+                     (unsigned long)(sync_total_us / 12000),
+                     (unsigned long)((sync_total_us / 1200) % 10),
+                     (unsigned long)(window_max_sync_us / 1000),
+                     (unsigned long)((window_max_sync_us / 100) % 10),
+                     (unsigned long)(finish_total_us / 12000),
+                     (unsigned long)((finish_total_us / 1200) % 10),
+                     (unsigned long)(vblank_total_us / 12000),
+                     (unsigned long)((vblank_total_us / 1200) % 10),
+                     scePowerGetCpuClockFrequency(),
+                     scePowerGetBusClockFrequency());
+            debug_note(line);
+            window_start_us = now;
+            window_frames = 0;
+            draw_total = 0;
+            sync_total_us = 0;
+            finish_total_us = 0;
+            vblank_total_us = 0;
+            sync_count = 0;
+            wb_count = 0;
+            note_count = 0;
+            window_max_sync_us = 0;
+            flip_total_us = 0;
+        }
+    }
+#endif
+#if OPENLUA_PERF_LOG
+    (void)frames;
+#else
     if (++frames % 120 == 1)
         debug_note("screen.flip ~120 frames");
+#endif
     return 0;
 }
 

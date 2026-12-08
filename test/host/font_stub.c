@@ -150,6 +150,16 @@ void gfx_surface_pixel_set(OL_Surface *s, int x, int y, unsigned int c)
     s->pixels[(size_t)y * s->realW + x] = c;
 }
 
+void gfx_surface_read_row(OL_Surface *s, int y, void *dst, int count)
+{
+    if (!s || !s->pixels || !dst || y < 0 || y >= s->h || count <= 0)
+        return;
+    if (count > s->w)
+        count = s->w;
+    memcpy(dst, s->pixels + (size_t)y * s->realW,
+           (size_t)count * sizeof(unsigned int));
+}
+
 void gfx_cache_note(void)
 {
 }

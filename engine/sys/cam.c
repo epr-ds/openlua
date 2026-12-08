@@ -249,11 +249,8 @@ static int save_png(const char *path, OL_Surface *s)
     flat = (unsigned char *)malloc((size_t)s->w * (size_t)s->h * 4u);
     if (!flat)
         return 0;
-    for (int y = 0; y < s->h; y++) {
-        memcpy(flat + (size_t)y * (size_t)s->w * 4u,
-               &s->pixels[(size_t)y * (size_t)s->realW],
-               (size_t)s->w * 4u);
-    }
+    for (int y = 0; y < s->h; y++)
+        gfx_surface_read_row(s, y, flat + (size_t)y * (size_t)s->w * 4u, s->w);
     ok = stbi_write_png(path, s->w, s->h, 4, flat, s->w * 4);
     free(flat);
     return ok ? 1 : 0;

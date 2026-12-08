@@ -21,6 +21,17 @@ int gfx_text_begin(OL_Surface *s, size_t vertex_bytes);
 /* Account for one draw appended to the shared list. */
 void gfx_note_draw(void);
 
+/* Append one flat-colour, untextured rectangle to the shared primitive run.
+ * Consecutive rects coalesce into a single GU_TRIANGLES draw; any pending
+ * textured run is recorded first so blend order is preserved. */
+void gfx_prim_rect(int x, int y, int w, int h, unsigned int color);
+
+/* Convert a surface to the GE swizzle layout on first texture bind and make
+ * the result visible to the GE.  Returns 1 when the texture is swizzled, 0
+ * when it must be bound linearly (tiny or unaligned surfaces).  Queued draws
+ * must already have been drained before calling this. */
+int gfx_texture_prepare(OL_Surface *s);
+
 /* One tile in a batched axis-aligned run: destination and source top-left in
  * pixels.  All tiles share the run's surface, size, alpha and tint.  Callers
  * must keep the source rectangle inside the surface; map.blit validates each

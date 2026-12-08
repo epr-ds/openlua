@@ -340,10 +340,8 @@ static int l_save(lua_State *L)
     stbi_uc *flat = (stbi_uc *)malloc((size_t)s->w * s->h * 4);
     if (!flat)
         return luaL_error(L, "image.save: OOM");
-    for (int y = 0; y < s->h; y++) {
-        memcpy(flat + (size_t)y * s->w * 4,
-               &s->pixels[y * s->realW], (size_t)s->w * 4);
-    }
+    for (int y = 0; y < s->h; y++)
+        gfx_surface_read_row(s, y, flat + (size_t)y * s->w * 4, s->w);
     int ok = stbi_write_png(path, s->w, s->h, 4, flat, s->w * 4);
     free(flat);
     if (!ok)

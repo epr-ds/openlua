@@ -6,6 +6,15 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 ## Unreleased
 
 ### Added
+- `draw.fillrects(rects [, count])` draws a flat `x,y,w,h,color` array in a
+  single Lua call. Entries feed the same untextured triangle run as
+  `draw.fillrect`, so triangle split, clipping and blend order are unchanged;
+  `count` limits a reused scratch buffer. A radar built from a few hundred
+  1 px strips now crosses the Lua/C boundary once instead of once per strip.
+- Optional `PERF=1` frame stats (`PERF` defaults to `0`): `screen.flip()` logs
+  a 120-frame line to `openlua.log` with fps, draw calls, GE sync, finish and
+  vblank time, and the widest sync in the window. The counters compile out of
+  release builds.
 - OneLua text parity through OpenLua's own PGF decoder: `font.load(path)` now
   decodes revision-2 PGF files in-process (`engine/font/pgf.c`) instead of
   linking Sony's `sceLibFont`/`libfont.prx`, so `oneFont.pgf` and game fonts
@@ -276,6 +285,12 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- `draw.fillrect` now appends to one untextured triangle list instead of
+  submitting its own draw call. The run flushes when the pipeline changes
+  (texture bind, text, clear, flip, teardown) or the vertex buffer fills, so
+  the recorded order and blend state still match the old per-rectangle
+  submission. This removes the per-rectangle GE command overhead that made a
+  HUD built from hundreds of strips expensive on hardware.
 - OpenLua now requests the post-3.50 official maximum clock at boot:
   333 MHz CPU / 333 MHz PLL / 166 MHz bus via `scePowerSetClockFrequency()`.
   Firmware and CFW otherwise leave homebrew at 222/111, which made every
@@ -386,6 +401,15 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   networking) to the project board.
 
 ### Fixed
+- Textures uploaded from main RAM are swizzled in place on first bind and the
+  GE is switched to swizzled sampling, matching OneLua/OSLib. The linear
+  layout rendered correctly but made the GE's block-oriented texture fetch
+  much slower on real hardware; PPSSPP hid the cost, while the animated Halo
+  Zero sheet dropped the game to 12-15 fps on a PSP. Swizzling happens once
+  per surface, preserves the 8888 pixel values, filtering and blend order, and
+  falls back to linear sampling for surfaces too small to arrange in whole
+  16-byte x 8-row blocks. `image.save` and camera captures read back through
+  `gfx_surface_read_row`, and 3D textures prepare before their batch starts.
 - `files.exists()` now survives real-PSP path handling that PPSSPP does not
   model: `sceIoGetstat("modules/lib/")` can be rejected even when the directory
   is present. Existence checks retry without the trailing slash, then fall back

@@ -1,7 +1,8 @@
 /* OpenLua - surface abstraction over PSP VRAM/RAM textures.
- * Surfaces are plain 32-bit ABGR pixel buffers padded to power-of-two
- * dimensions (realW/realH as PSP GE requires), so any image can be
- * uploaded straight via sceGuTexImage.
+ * Surfaces are 32-bit ABGR pixel buffers padded to power-of-two dimensions
+ * (realW/realH as PSP GE requires).  Loaded images are converted once to the
+ * GE's 16x8-byte swizzle layout; CPU pixel helpers hide the permutation so
+ * callers still see logical (x, y) coordinates.
  */
 
 #ifndef OL_GFX_H
@@ -15,7 +16,9 @@ typedef struct OL_Surface {
     int h;              /* logical height */
     int realW;          /* pow2-padded pitch (hardware requirement) */
     int realH;
-    unsigned int *pixels;   /* ABGR 0xAABBGGRR, row-major with realW stride */
+    unsigned int *pixels;   /* ABGR 0xAABBGGRR; linear or GE-swizzled */
+    unsigned char swizzled;       /* pixels use the GE 16x8 block layout */
+    unsigned char swizzle_failed; /* too small/unaligned: always bind linear */
     int frameW;         /* > 0 when loaded as a spritesheet */
     int frameH;
     unsigned int flipX;
@@ -62,6 +65,10 @@ void gfx_surface_pixel_set(OL_Surface *s, int x, int y, unsigned int c);
 void gfx_surface_hflip(OL_Surface *s);
 void gfx_surface_vflip(OL_Surface *s);
 
+/* Copy `count` logical pixels from row `y` into `dst`.  Handles both linear
+ * and swizzled storage; used by image/camera exporters. */
+void gfx_surface_read_row(OL_Surface *s, int y, void *dst, int count);
+
 /* Blit a frame of src at screen (x,y). sx/sy/sw/sh = source rect (frame).
  * alpha 0..255, angle in degrees (centered on pivot), z depth order.
  * scaleX/scaleY = uniform or per-axis scale (>0).
@@ -100,5 +107,21 @@ void gfx_blit_text_run(OL_Surface *s, const OL_TextGlyph *glyphs, int count,
  * The writeback is deferred to the next draw so bulk pixel writers are not
  * forced to flush the cache for every changed pixel. */
 void gfx_cache_note(void);
+
+#if OPENLUA_PERF_LOG
+typedef struct OL_PerfSample {
+    unsigned int draws;       /* draw calls recorded during the interval */
+    unsigned int syncs;       /* sceGuSync calls (includes mid-frame drains) */
+    unsigned int writebacks;  /* full D-cache writebacks */
+    unsigned int pixel_notes; /* CPU texture writes announced */
+    unsigned int sync_us;     /* total time blocked in sceGuSync */
+    unsigned int finish_us;   /* total time spent in sceGuFinish */
+    unsigned int vblank_us;   /* total time waiting for vblank */
+    unsigned int max_sync_us; /* slowest single sceGuSync */
+} OL_PerfSample;
+
+/* Counters accumulated since the previous call (PERF=1 builds only). */
+void gfx_perf_take(OL_PerfSample *out);
+#endif
 
 #endif

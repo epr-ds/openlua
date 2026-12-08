@@ -399,7 +399,7 @@ end
 | `w:remove(e, name)` | Remove a component; returns `true` only if it existed. |
 | `w:query(...)` | Iterator over live entities that have every named component, in slot order. With no names it visits every live entity. |
 | `w:system([name], filter, fn)` | Register a system and return its `{ name, filter, enabled }` table. The filter table is copied. |
-| `w:remove_system(name)` | Remove a system by name; returns `true` if found. |
+| `w:remove_system(name)` | Remove a system by name; returns `true` if found. Safe during `update`: the system is skipped immediately and the registration array is compacted at the next update. |
 | `w:update(dt, ...)` | Run enabled systems in registration order as `fn(entity, dt, ...)`; returns the total number of callbacks. |
 | `w:clear()` | Destroy every entity, keep systems and return how many entities were destroyed. |
 
@@ -412,10 +412,12 @@ from another world are rejected the same way. A handle also never dereferences
 a freed world: if the world is garbage-collected first, the handle is simply
 dead, and `tostring(e)` still works.
 
-Component tables are keyed by the canonical handle, so reusing a slot never
-inherits components from the previous entity. Table values keep their identity
-(`w:get(e, "target") == shared`) and are released when the entity is destroyed
-or the world is cleared.
+Components live in one table per slot, keyed by component name, so reusing a
+slot never inherits components from the previous entity. Table values keep
+their identity (`w:get(e, "target") == shared`) and are released when the
+entity is destroyed or the world is cleared. Destroying an entity drops its
+slot table in one step; a component lookup is two table operations (slot
+table, then name).
 
 ### Queries and systems
 

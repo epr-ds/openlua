@@ -651,9 +651,14 @@ so any handle from an older generation compares unequal and all operations
 return their documented dead value. A handle whose world was collected has
 nothing left to dereference and is safely dead.
 
-The component and system tables live in the world userdata's Lua environment,
-keyed by the canonical handle for each live slot. Table values therefore keep
-normal Lua identity and are reclaimed by Lua when the entity dies or the world
-is cleared. The world's `__gc` only has to free the three C arrays; it cannot
-leave component or entity references behind. `query` and `update` walk slots in
-order, which keeps entity ordering stable across growth and reuse.
+The system table lives in the world userdata's Lua environment. Components are
+stored as one table per slot, keyed by component name: a lookup is two table
+operations, destroying an entity drops its slot table in one step, and
+component names that disappear cannot leave empty name tables behind. Handles
+still gate every operation, so a stale generation can never read a reused
+slot. Queries and systems resolve the filter length once per iteration and
+cache the component and entity tables; `clear` empties those tables in place
+so an iterator or update already in progress stays valid. The world's `__gc`
+only has to free the three C arrays; it cannot leave component or entity
+references behind. `query` and `update` walk slots in order, which keeps entity
+ordering stable across growth and reuse.

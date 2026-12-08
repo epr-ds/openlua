@@ -41,7 +41,7 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   ordinary Lua values stored per world (table identity preserved, `false`
   counts as present, `nil` removes), and systems run in registration order with
   copied filters, an `enabled` flag and callback errors that propagate out of
-  `update`. Includes 116 host Lua assertions covering generations, foreign
+  `update`. Includes host Lua assertions covering generations, foreign
   worlds, queries during destroy/reuse, systems, clear, growth, GC churn and
   handle collectability, plus API/architecture documentation (#46).
 - OneLua archive module: `files.scan`, `files.extract` and `files.extractfile`
@@ -285,6 +285,15 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
 ### Changed
+- ECS worlds now store components as one Lua table per live slot, keyed by
+  component name, instead of one table per component name keyed by the entity
+  handle. A component `get`/`set`/`has`/`remove` drops from four table lookups
+  to two, `destroy` drops the slot table in one step instead of scanning every
+  component name, and `query`/`update` resolve the filter length and cache the
+  component and entity tables once per iteration. Dynamic component names no
+  longer leave empty name tables behind after their last entity dies. The
+  public `ecs` API, handle generations and component value identity are
+  unchanged.
 - `draw.fillrect` now appends to one untextured triangle list instead of
   submitting its own draw call. The run flushes when the pipeline changes
   (texture bind, text, clear, flip, teardown) or the vertex buffer fills, so
@@ -401,6 +410,20 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   networking) to the project board.
 
 ### Fixed
+- ECS entity equality no longer raises when an entity is compared with an
+  unrelated userdata. Lua 5.1 can dispatch `__eq` to either operand's
+  metatable, so the metamethod now validates both operands before reading
+  handle fields.
+- ECS `clear()` now empties the component and entity tables in place instead
+  of replacing them. A query iterator or an `update` already in progress caches
+  those tables, so a callback that clears the world no longer leaves the rest
+  of that iteration looking at stale storage.
+- ECS `remove_system` now marks a system removed and lets the next `update`
+  compact the registration array. Removing a later system from a callback no
+  longer shifts the array under the active loop and skips the system after it.
+  Auto-generated system names now scan the existing names instead of relying
+  on the array length, so a removed or user-named system cannot leave the next
+  auto name duplicated.
 - Textures uploaded from main RAM are swizzled in place on first bind and the
   GE is switched to swizzled sampling, matching OneLua/OSLib. The linear
   layout rendered correctly but made the GE's block-oriented texture fetch

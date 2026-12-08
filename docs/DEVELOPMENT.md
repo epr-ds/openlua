@@ -82,7 +82,7 @@ helpers, `RESULT: 60 passed, 0 failed` for the hardware helpers,
 `mp3_stream: 11 checks, 0 failed`,
 `sfont C: 20 checks, 0 failure(s)` and `pgf C: 17 checks, 0 failure(s)`
 (769 C checks total), then `RESULT: 46 passed, 0 failed`,
-`RESULT: 21 passed, 0 failed` for timers, `RESULT: 116 passed, 0 failed` for
+`RESULT: 21 passed, 0 failed` for timers, `RESULT: 134 passed, 0 failed` for
 ECS, `RESULT: 23 passed, 0 failed` for math, `RESULT: 24 passed, 0 failed` for
 INI, `RESULT: 89 passed, 0 failed` for JSON, `RESULT: 64 passed, 0 failed` for
 savedata, `RESULT: 22 passed, 0 failed` for battery,
@@ -96,11 +96,12 @@ OS Lua surface, `RESULT: 67 passed, 0 failed` for hardware,
 `game Lua: 46 assertions, 0 failure(s)`,
 `cam Lua: 90 assertions, 0 failure(s)`,
 `archive Lua: 44 assertions, 0 failure(s)`, `peripherals Lua: 89 assertions,
-0 failure(s)` and `net Lua: 94 assertions, 0 failure(s)` (1126 Lua assertions
+0 failure(s)` and `net Lua: 94 assertions, 0 failure(s)` (1144 Lua assertions
 total). The ECS suite covers generational handle invalidation after slot reuse,
-foreign-world rejection, component identity and `false` values, query ordering
-and mutation during iteration, system filters/order/error propagation, clear,
-growth and GC churn. The PGF
+foreign-world rejection, foreign-userdata equality, component identity and
+`false` values, query ordering and mutation during iteration, system
+filters/order/error propagation, removal during update, auto-name collisions,
+clear during a query or system callback, component release and GC churn. The PGF
 tests use `test/host/pspfont_stub.c` in place of the PSP system library; real
 PGF rendering is checked separately in PPSSPP. The 3D host test exercises
 parse/load/transform/render bookkeeping only; GE output is checked in PPSSPP.

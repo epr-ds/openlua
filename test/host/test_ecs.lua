@@ -54,6 +54,15 @@ check(w:alive(e) == false, "stale handle stays dead after reuse")
 check(w:alive(e3) == true, "reused slot is alive under the new handle")
 check(w:count() == 2, "reuse keeps the count correct")
 
+-- Lua 5.1 may dispatch == to either operand's __eq when two userdata with
+-- different metatables are compared.  A foreign handle must compare false,
+-- not raise from inside the metamethod.
+local foreign = newproxy(true)
+local eq_ok, eq_result = pcall(function() return e3 == foreign end)
+check(eq_ok and eq_result == false, "entity == foreign userdata is false")
+local neq_ok, neq_result = pcall(function() return foreign == e3 end)
+check(neq_ok and neq_result == false, "reversed foreign comparison is false")
+
 -- `create` is a convenience alias for `spawn`.
 local e4 = w:create()
 check(w:alive(e4) and e4 ~= e3, "create aliases spawn")
@@ -182,6 +191,22 @@ collectgarbage("collect")
 collectgarbage("collect")
 check(#collect(query) == 1, "query keeps its world alive")
 
+-- An iterator created before clear() must still work: the world empties its
+-- component and entity tables in place, and a slot reused after the cursor is
+-- visited normally.
+local qcw = ecs.world()
+for i = 1, 3 do
+    local qe = qcw:spawn()
+    qcw:set(qe, "tag", i)
+end
+local qiter = qcw:query("tag")
+check(qiter() ~= nil, "query before clear returns an entity")
+qcw:clear()
+local qfresh = qcw:spawn()
+qcw:set(qfresh, "tag", true)
+check(qiter() == qfresh, "query after clear sees the new entity")
+check(qiter() == nil, "query after clear terminates")
+
 -- ---- systems -----------------------------------------------------------
 
 local s = ecs.world()
@@ -234,6 +259,18 @@ fw:system("copied", filter, function() fhits = fhits + 1 end)
 filter[1] = "velocity"
 check(fw:update(1) == 1 and fhits == 1, "system copies its filter")
 
+-- Auto-named systems are still addressable, and an auto name never collides
+-- with an existing system name (including one left for deferred compaction).
+local anw = ecs.world()
+anw:system("system_2", {}, function() end)
+local an1 = anw:system({}, function() end)
+check(an1.name == "system_3", "auto name skips an existing name")
+check(anw:remove_system("system_2") == true, "named system can be removed")
+anw:update(0)
+local an2 = anw:system({}, function() end)
+check(an2.name ~= an1.name, "auto name stays unique after compaction")
+check(anw:remove_system(an2.name) == true, "second auto system can be removed")
+
 -- Auto-named systems are still addressable.
 local auto = fw:system({ "position" }, function() end)
 check(type(auto.name) == "string" and auto.name ~= "", "auto system is named")
@@ -244,6 +281,20 @@ check(fw:remove_system("copied") == true, "remove_system reports success")
 check(fw:update(1) == 0, "removed system does not run")
 check(fw:remove_system("copied") == false, "remove_system is idempotent")
 check(fw:remove_system("missing") == false, "unknown system returns false")
+
+-- Removing a later system from a callback must not shift the array and skip
+-- the system after it.
+local mw2 = ecs.world()
+local me2 = mw2:spawn()
+mw2:set(me2, "tag", true)
+local ran = {}
+mw2:system("first", { "tag" }, function() mw2:remove_system("second") end)
+mw2:system("second", { "tag" }, function() ran[#ran + 1] = "second" end)
+mw2:system("third", { "tag" }, function() ran[#ran + 1] = "third" end)
+check(mw2:update(0) == 2, "removal during update does not skip the next system")
+check(#ran == 1 and ran[1] == "third", "removed system is skipped immediately")
+check(mw2:remove_system("second") == false, "removed system is already gone")
+check(mw2:update(0) == 2, "compacted systems still run")
 
 -- A system may destroy the current entity; later systems must not see it.
 local dw2 = ecs.world()
@@ -264,6 +315,23 @@ check(pok == false, "system errors propagate")
 check(tostring(perr):match("boom!") ~= nil, "system error keeps its message")
 check(xw:remove_system("boom") == true, "failed system can be removed")
 check(xw:update(0.1) == 0, "world still updates after an error")
+
+-- clear() from a system callback must empty the cached tables in place, so
+-- later systems in the same update see the post-reset world rather than stale
+-- references.
+local rw = ecs.world()
+local re = rw:spawn()
+rw:set(re, "tag", true)
+local seen_after_clear = 0
+rw:system("reset", { "tag" }, function()
+    rw:clear()
+    local n = rw:spawn()
+    rw:set(n, "tag", true)
+end)
+rw:system("after_reset", { "tag" }, function() seen_after_clear = seen_after_clear + 1 end)
+check(rw:update(0) == 2, "clear inside a system keeps the update consistent")
+check(seen_after_clear == 1 and rw:count() == 1,
+      "later system sees the entity spawned after clear")
 
 -- ---- clear -------------------------------------------------------------
 
@@ -333,6 +401,26 @@ for round = 1, 50 do
 end
 check(true, "world churn completes")
 
+-- Component names that disappear with their entity must not leave empty
+-- per-name tables behind (the old name-keyed store retained one table per
+-- distinct name until the world died).
+collectgarbage("collect")
+collectgarbage("collect")
+local base_kib = collectgarbage("count")
+local dnw = ecs.world()
+for i = 1, 2000 do
+    local d = dnw:spawn()
+    dnw:set(d, "dynamic_" .. i, true)
+    dnw:destroy(d)
+end
+collectgarbage("collect")
+collectgarbage("collect")
+local growth_kib = collectgarbage("count") - base_kib
+check(growth_kib < 200,
+      string.format("dynamic component names are released (%.1f KiB)", growth_kib))
+dnw = nil
+collectgarbage("collect")
+
 -- Destroyed handles (and their components) must become collectable once the
 -- world is the only thing that used to reference them.
 local weak_entity = setmetatable({}, { __mode = "v" })
@@ -347,6 +435,35 @@ make_destroyed()
 collectgarbage("collect")
 collectgarbage("collect")
 check(weak_entity[1] == nil, "destroyed handle is collectable")
+
+-- Component values are released with the slot table as soon as the entity is
+-- destroyed (or the world is cleared), not only when the world dies.
+local weak_component = setmetatable({}, { __mode = "v" })
+local function make_component()
+    local ww = ecs.world()
+    local we = ww:spawn()
+    local blob = { 1, 2, 3 }
+    weak_component[1] = blob
+    ww:set(we, "blob", blob)
+    ww:destroy(we)
+end
+make_component()
+collectgarbage("collect")
+collectgarbage("collect")
+check(weak_component[1] == nil, "destroyed component value is collectable")
+
+local weak_cleared = setmetatable({}, { __mode = "v" })
+local cww = ecs.world()
+local cwe = cww:spawn()
+do
+    local blob = { 4, 5, 6 }
+    weak_cleared[1] = blob
+    cww:set(cwe, "blob", blob)
+end
+cww:clear()
+collectgarbage("collect")
+collectgarbage("collect")
+check(weak_cleared[1] == nil, "cleared component value is collectable")
 
 -- A handle whose world was collected must still be safe to pass around: the
 -- world id no longer matches, so it is dead instead of a dangling reference.

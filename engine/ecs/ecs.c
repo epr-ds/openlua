@@ -18,6 +18,14 @@
  * system tables live in the world userdata's environment and are owned by Lua.
  * That keeps table values alive naturally and lets the world's __gc just free
  * the C arrays.
+ *
+ * Components are one Lua table per slot, keyed by component name.  A lookup is
+ * therefore two table operations (slot table, then name) instead of walking
+ * the entities table and hashing a userdata key, destroying an entity drops
+ * its component table in one step, and component names that disappear cannot
+ * leave empty name tables behind.  Components are keyed by slot rather than
+ * by handle, but a handle must still pass the generation check before the
+ * slot table is touched, so stale handles can never observe a reused slot.
  */
 
 #define OL_ECS_WORLD_MT "OL.ECS.World"
@@ -79,11 +87,18 @@ static void push_entities(lua_State *L, int world_idx)
     lua_remove(L, -2);
 }
 
-static void push_canonical(lua_State *L, int world_idx, unsigned int slot)
+static int is_entity(lua_State *L, int idx)
 {
-    push_entities(L, world_idx);
-    lua_rawgeti(L, -1, (int)slot + 1);
-    lua_remove(L, -2);
+    int equal;
+
+    if (lua_type(L, idx) != LUA_TUSERDATA)
+        return 0;
+    if (!lua_getmetatable(L, idx))
+        return 0;
+    luaL_getmetatable(L, OL_ECS_ENTITY_MT);
+    equal = lua_rawequal(L, -1, -2);
+    lua_pop(L, 2);
+    return equal;
 }
 
 static int entity_alive(const EcsWorld *w, const EcsEntity *e)
@@ -143,30 +158,32 @@ static int ensure_capacity(lua_State *L, EcsWorld *w, unsigned int need)
     return 1;
 }
 
-/* True when every name in the filter table has a non-nil component value. */
-static int filter_matches(lua_State *L, int comps_idx, int ent_idx,
-                          int filter_idx)
+/* True when every name in the filter table is present in the slot's table.
+ * The slot table is fetched once; the filter names are interned strings, so
+ * each subsequent check is a single rawget. */
+static int filter_matches(lua_State *L, int comps_idx, unsigned int slot,
+                          int filter_idx, int n)
 {
-    size_t i;
-    size_t n = lua_objlen(L, filter_idx);
+    int i;
 
+    if (n == 0)
+        return 1;
+
+    lua_rawgeti(L, comps_idx, (int)slot + 1);
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        return 0;
+    }
     for (i = 1; i <= n; i++) {
-        int present;
-
-        lua_pushvalue(L, comps_idx);
-        lua_rawgeti(L, filter_idx, (int)i);
-        lua_gettable(L, -2);
-        if (!lua_istable(L, -1)) {
+        lua_rawgeti(L, filter_idx, i);
+        lua_rawget(L, -2);
+        if (lua_isnil(L, -1)) {
             lua_pop(L, 2);
             return 0;
         }
-        lua_pushvalue(L, ent_idx);
-        lua_rawget(L, -2);
-        present = !lua_isnil(L, -1);
-        lua_pop(L, 3);
-        if (!present)
-            return 0;
+        lua_pop(L, 1);
     }
+    lua_pop(L, 1);
     return 1;
 }
 
@@ -184,8 +201,18 @@ static int ecs_entity_tostring(lua_State *L)
 
 static int ecs_entity_eq(lua_State *L)
 {
-    EcsEntity *a = check_entity(L, 1);
-    EcsEntity *b = check_entity(L, 2);
+    EcsEntity *a;
+    EcsEntity *b;
+
+    /* Lua 5.1 may invoke the __eq of either operand when two userdata with
+     * different metatables are compared, so validate both sides instead of
+     * assuming the second argument is an entity. */
+    if (!is_entity(L, 1) || !is_entity(L, 2)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    a = (EcsEntity *)lua_touserdata(L, 1);
+    b = (EcsEntity *)lua_touserdata(L, 2);
 
     lua_pushboolean(L, a->world_id == b->world_id &&
                        a->slot == b->slot && a->gen == b->gen);
@@ -283,7 +310,6 @@ static int ecs_world_destroy(lua_State *L)
     EcsWorld *w = check_world(L, 1);
     EcsEntity *e = check_entity(L, 2);
     unsigned int slot;
-    int ent;
 
     if (!entity_alive(w, e)) {
         lua_pushboolean(L, 0);
@@ -291,19 +317,12 @@ static int ecs_world_destroy(lua_State *L)
     }
 
     slot = e->slot;
-    push_canonical(L, 1, slot);
-    ent = lua_gettop(L);
 
+    /* Drop the slot's component table as a whole.  This is O(1) and releases
+     * every value (and every dynamic component name) in one step. */
     push_components(L, 1);
     lua_pushnil(L);
-    while (lua_next(L, -2) != 0) {
-        if (lua_istable(L, -1)) {
-            lua_pushvalue(L, ent);
-            lua_pushnil(L);
-            lua_rawset(L, -3);
-        }
-        lua_pop(L, 1);
-    }
+    lua_rawseti(L, -2, (int)slot + 1);
     lua_pop(L, 1);
 
     push_entities(L, 1);
@@ -339,13 +358,25 @@ static int ecs_world_count(lua_State *L)
 
 /* ---- components ------------------------------------------------------- */
 
+static void drop_if_empty(lua_State *L, int comps_idx, int slot_table_idx,
+                          unsigned int slot)
+{
+    lua_pushnil(L);
+    if (lua_next(L, slot_table_idx) == 0) {
+        lua_pushnil(L);
+        lua_rawseti(L, comps_idx, (int)slot + 1);
+    } else {
+        lua_pop(L, 2);
+    }
+}
+
 static int ecs_world_set(lua_State *L)
 {
     EcsWorld *w = check_world(L, 1);
     EcsEntity *e = check_entity(L, 2);
     const char *name = check_name(L, 3);
     int comps;
-    int ent;
+    int slot_table;
 
     if (!entity_alive(w, e)) {
         lua_pushboolean(L, 0);
@@ -354,29 +385,26 @@ static int ecs_world_set(lua_State *L)
 
     push_components(L, 1);
     comps = lua_gettop(L);
-    push_canonical(L, 1, e->slot);
-    ent = lua_gettop(L);
+    lua_rawgeti(L, comps, (int)e->slot + 1);
+    if (!lua_istable(L, -1)) {
+        lua_pop(L, 1);
+        if (lua_isnil(L, 4)) {
+            lua_pushboolean(L, 1);
+            return 1;
+        }
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_rawseti(L, comps, (int)e->slot + 1);
+    }
+    slot_table = lua_gettop(L);
 
     if (!lua_isnil(L, 4)) {
-        lua_getfield(L, comps, name);
-        if (!lua_istable(L, -1)) {
-            lua_pop(L, 1);
-            lua_newtable(L);
-            lua_pushvalue(L, -1);
-            lua_setfield(L, comps, name);
-        }
-        lua_pushvalue(L, ent);
         lua_pushvalue(L, 4);
-        lua_rawset(L, -3);
-        lua_pop(L, 1);
+        lua_setfield(L, slot_table, name);
     } else {
-        lua_getfield(L, comps, name);
-        if (lua_istable(L, -1)) {
-            lua_pushvalue(L, ent);
-            lua_pushnil(L);
-            lua_rawset(L, -3);
-        }
-        lua_pop(L, 1);
+        lua_pushnil(L);
+        lua_setfield(L, slot_table, name);
+        drop_if_empty(L, comps, slot_table, e->slot);
     }
 
     lua_pushboolean(L, 1);
@@ -395,13 +423,12 @@ static int ecs_world_get(lua_State *L)
     }
 
     push_components(L, 1);
-    lua_getfield(L, -1, name);
+    lua_rawgeti(L, -1, (int)e->slot + 1);
     if (!lua_istable(L, -1)) {
         lua_pushnil(L);
         return 1;
     }
-    push_canonical(L, 1, e->slot);
-    lua_rawget(L, -2);
+    lua_getfield(L, -1, name);
     return 1;
 }
 
@@ -418,13 +445,12 @@ static int ecs_world_has(lua_State *L)
     }
 
     push_components(L, 1);
-    lua_getfield(L, -1, name);
+    lua_rawgeti(L, -1, (int)e->slot + 1);
     if (!lua_istable(L, -1)) {
         lua_pushboolean(L, 0);
         return 1;
     }
-    push_canonical(L, 1, e->slot);
-    lua_rawget(L, -2);
+    lua_getfield(L, -1, name);
     present = !lua_isnil(L, -1);
     lua_pushboolean(L, present);
     return 1;
@@ -435,7 +461,8 @@ static int ecs_world_remove(lua_State *L)
     EcsWorld *w = check_world(L, 1);
     EcsEntity *e = check_entity(L, 2);
     const char *name = check_name(L, 3);
-    int present;
+    int comps;
+    int slot_table;
 
     if (!entity_alive(w, e)) {
         lua_pushboolean(L, 0);
@@ -443,21 +470,25 @@ static int ecs_world_remove(lua_State *L)
     }
 
     push_components(L, 1);
-    lua_getfield(L, -1, name);
+    comps = lua_gettop(L);
+    lua_rawgeti(L, comps, (int)e->slot + 1);
     if (!lua_istable(L, -1)) {
         lua_pushboolean(L, 0);
         return 1;
     }
+    slot_table = lua_gettop(L);
 
-    push_canonical(L, 1, e->slot);
-    lua_rawget(L, -2);
-    present = !lua_isnil(L, -1);
-    if (present) {
-        push_canonical(L, 1, e->slot);
-        lua_pushnil(L);
-        lua_rawset(L, -4);
+    lua_getfield(L, slot_table, name);
+    if (lua_isnil(L, -1)) {
+        lua_pushboolean(L, 0);
+        return 1;
     }
-    lua_pushboolean(L, present);
+    lua_pop(L, 1);
+    lua_pushnil(L);
+    lua_setfield(L, slot_table, name);
+    drop_if_empty(L, comps, slot_table, e->slot);
+
+    lua_pushboolean(L, 1);
     return 1;
 }
 
@@ -467,33 +498,24 @@ static int ecs_query_iter(lua_State *L)
 {
     EcsWorld *w = (EcsWorld *)lua_touserdata(L, lua_upvalueindex(1));
     unsigned int slot = (unsigned int)lua_tointeger(L, lua_upvalueindex(3));
-    int world;
-    int comps;
-    int filter;
+    int n = (int)lua_tointeger(L, lua_upvalueindex(6));
 
-    lua_pushvalue(L, lua_upvalueindex(1));
-    world = lua_gettop(L);
-    push_components(L, world);
-    comps = lua_gettop(L);
-    lua_pushvalue(L, lua_upvalueindex(2));
-    filter = lua_gettop(L);
-
+    /* The closure keeps the world, filter and the world's two tables alive and
+     * valid.  clear() empties those tables in place, so cached references stay
+     * correct even when a callback clears the world. */
     while (slot < w->slot_next) {
-        int ent;
-
         if (!w->alive[slot]) {
             slot++;
             continue;
         }
 
-        push_canonical(L, world, slot);
-        ent = lua_gettop(L);
-        if (filter_matches(L, comps, ent, filter)) {
+        if (filter_matches(L, lua_upvalueindex(4), slot,
+                           lua_upvalueindex(2), n)) {
+            lua_rawgeti(L, lua_upvalueindex(5), (int)slot + 1);
             lua_pushinteger(L, (lua_Integer)(slot + 1));
             lua_replace(L, lua_upvalueindex(3));
             return 1;
         }
-        lua_pop(L, 1);
         slot++;
     }
 
@@ -507,6 +529,7 @@ static int ecs_world_query(lua_State *L)
     int top = lua_gettop(L);
     int i;
     int filter;
+    int n;
 
     check_world(L, 1);
 
@@ -517,15 +540,76 @@ static int ecs_world_query(lua_State *L)
         lua_pushvalue(L, i);
         lua_rawseti(L, filter, i - 1);
     }
+    n = top - 1;
 
-    lua_pushvalue(L, 1);
-    lua_pushvalue(L, filter);
-    lua_pushinteger(L, 0);
-    lua_pushcclosure(L, ecs_query_iter, 3);
+    lua_pushvalue(L, 1);                 /* 1: world */
+    lua_pushvalue(L, filter);            /* 2: filter */
+    lua_pushinteger(L, 0);               /* 3: next slot */
+    push_components(L, 1);               /* 4: components table */
+    push_entities(L, 1);                 /* 5: entities table */
+    lua_pushinteger(L, n);               /* 6: filter length */
+    lua_pushcclosure(L, ecs_query_iter, 6);
     return 1;
 }
 
 /* ---- systems ---------------------------------------------------------- */
+
+static int system_name_exists(lua_State *L, int systems_idx, const char *name)
+{
+    int n = (int)lua_objlen(L, systems_idx);
+    int i;
+
+    for (i = 1; i <= n; i++) {
+        int match;
+
+        lua_rawgeti(L, systems_idx, i);
+        lua_getfield(L, -1, "name");
+        match = lua_type(L, -1) == LUA_TSTRING &&
+                strcmp(lua_tostring(L, -1), name) == 0;
+        lua_pop(L, 2);
+        if (match)
+            return 1;
+    }
+    return 0;
+}
+
+/* Drop systems marked removed by ecs_world_remove_system while an update was
+ * in flight.  Runs before an update snapshots the system count, so removal
+ * never shifts the array under an active loop. */
+static void compact_systems(lua_State *L, int world_idx)
+{
+    int env;
+    int systems;
+    int len;
+    int i;
+    int out = 0;
+
+    push_env(L, world_idx);
+    env = lua_gettop(L);
+    lua_getfield(L, env, "systems");
+    systems = lua_gettop(L);
+    len = (int)lua_objlen(L, systems);
+
+    for (i = 1; i <= len; i++) {
+        int keep;
+
+        lua_rawgeti(L, systems, i);
+        lua_getfield(L, -1, "removed");
+        keep = !lua_toboolean(L, -1);
+        lua_pop(L, 1);
+        if (keep) {
+            out++;
+            lua_pushvalue(L, -1);
+            lua_rawseti(L, systems, out);
+        }
+        lua_pop(L, 1);
+    }
+    for (i = out + 1; i <= len; i++) {
+        lua_pushnil(L);
+        lua_rawseti(L, systems, i);
+    }
+    lua_pop(L, 2);
+}
 
 static int ecs_world_system(lua_State *L)
 {
@@ -565,7 +649,10 @@ static int ecs_world_system(lua_State *L)
     len = (int)lua_objlen(L, systems);
 
     if (!name) {
-        snprintf(auto_name, sizeof(auto_name), "system_%d", len + 1);
+        int suffix = len + 1;
+        do {
+            snprintf(auto_name, sizeof(auto_name), "system_%d", suffix++);
+        } while (system_name_exists(L, systems, auto_name));
         name = auto_name;
     }
     lua_pushstring(L, name);
@@ -584,6 +671,8 @@ static int ecs_world_system(lua_State *L)
     lua_setfield(L, sys, "fn");
     lua_pushboolean(L, 1);
     lua_setfield(L, sys, "enabled");
+    lua_pushboolean(L, 0);
+    lua_setfield(L, sys, "removed");
 
     lua_pushvalue(L, sys);
     lua_rawseti(L, systems, len + 1);
@@ -608,23 +697,32 @@ static int ecs_world_remove_system(lua_State *L)
     systems = lua_gettop(L);
     len = (int)lua_objlen(L, systems);
 
+    /* Mark rather than shift: update may be walking this array right now, and
+     * a shift would make it skip the system after the removed one.  compact_
+     * systems() drops the marks at the start of the next update. */
     for (i = 1; i <= len; i++) {
+        int match;
+        int removed;
+
         lua_rawgeti(L, systems, i);
         lua_getfield(L, -1, "name");
-        found = lua_type(L, -1) == LUA_TSTRING &&
+        match = lua_type(L, -1) == LUA_TSTRING &&
                 strcmp(lua_tostring(L, -1), name) == 0;
-        lua_pop(L, 2);
+        lua_pop(L, 1);
+        removed = 0;
+        if (match) {
+            lua_getfield(L, -1, "removed");
+            removed = lua_toboolean(L, -1);
+            lua_pop(L, 1);
+        }
+        if (match && !removed) {
+            lua_pushboolean(L, 1);
+            lua_setfield(L, -2, "removed");
+            found = 1;
+        }
+        lua_pop(L, 1);
         if (found)
             break;
-    }
-
-    if (found) {
-        for (; i < len; i++) {
-            lua_rawgeti(L, systems, i + 1);
-            lua_rawseti(L, systems, i);
-        }
-        lua_pushnil(L);
-        lua_rawseti(L, systems, len);
     }
 
     lua_pushboolean(L, found);
@@ -638,14 +736,19 @@ static int ecs_world_update(lua_State *L)
     int total = 0;
     int env;
     int comps;
+    int entities;
     int systems;
     int nsys;
     int i;
+
+    compact_systems(L, 1);
 
     push_env(L, 1);
     env = lua_gettop(L);
     lua_getfield(L, env, "components");
     comps = lua_gettop(L);
+    lua_getfield(L, env, "entities");
+    entities = lua_gettop(L);
     lua_getfield(L, env, "systems");
     systems = lua_gettop(L);
     nsys = (int)lua_objlen(L, systems);
@@ -654,11 +757,18 @@ static int ecs_world_update(lua_State *L)
         int sys;
         int filter;
         int fn;
+        int n;
         int enabled;
         unsigned int slot = 0;
 
         lua_rawgeti(L, systems, i);
         sys = lua_gettop(L);
+        lua_getfield(L, sys, "removed");
+        if (lua_toboolean(L, -1)) {
+            lua_pop(L, 2);
+            continue;
+        }
+        lua_pop(L, 1);
         lua_getfield(L, sys, "enabled");
         enabled = lua_toboolean(L, -1);
         lua_pop(L, 1);
@@ -671,9 +781,9 @@ static int ecs_world_update(lua_State *L)
         filter = lua_gettop(L);
         lua_getfield(L, sys, "fn");
         fn = lua_gettop(L);
+        n = (int)lua_objlen(L, filter);
 
         while (slot < w->slot_next) {
-            int ent;
             int a;
 
             if (!w->alive[slot]) {
@@ -681,21 +791,19 @@ static int ecs_world_update(lua_State *L)
                 continue;
             }
 
-            push_canonical(L, 1, slot);
-            ent = lua_gettop(L);
-            if (!filter_matches(L, comps, ent, filter)) {
-                lua_pop(L, 1);
+            if (!filter_matches(L, comps, slot, filter, n)) {
                 slot++;
                 continue;
             }
 
+            lua_rawgeti(L, entities, (int)slot + 1);
             lua_pushvalue(L, fn);
-            lua_pushvalue(L, ent);
+            lua_pushvalue(L, -2);
             for (a = 2; a <= 1 + nargs; a++)
                 lua_pushvalue(L, a);
             lua_call(L, 1 + nargs, 0);
-            total++;
             lua_pop(L, 1);
+            total++;
             slot++;
         }
 
@@ -713,8 +821,25 @@ static int ecs_world_clear(lua_State *L)
     unsigned int destroyed = w->count;
     unsigned int i;
     int env;
+    int comps;
+    int entities;
+
+    /* Empty the component/entity tables in place.  Query closures and an
+     * in-flight update cache these tables, and clear() may be called from a
+     * system callback; replacing the tables would leave those references
+     * pointing at stale data. */
+    push_env(L, 1);
+    env = lua_gettop(L);
+    lua_getfield(L, env, "components");
+    comps = lua_gettop(L);
+    lua_getfield(L, env, "entities");
+    entities = lua_gettop(L);
 
     for (i = 0; i < w->slot_next; i++) {
+        lua_pushnil(L);
+        lua_rawseti(L, comps, (int)i + 1);
+        lua_pushnil(L);
+        lua_rawseti(L, entities, (int)i + 1);
         w->alive[i] = 0;
         bump_generation(w, i);
         w->free_list[i] = i;
@@ -722,13 +847,7 @@ static int ecs_world_clear(lua_State *L)
     w->free_top = w->slot_next;
     w->count = 0;
 
-    push_env(L, 1);
-    env = lua_gettop(L);
-    lua_newtable(L);
-    lua_setfield(L, env, "components");
-    lua_newtable(L);
-    lua_setfield(L, env, "entities");
-    lua_pop(L, 1);
+    lua_pop(L, 3);
 
     lua_pushinteger(L, (lua_Integer)destroyed);
     return 1;

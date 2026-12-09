@@ -624,7 +624,7 @@ local phones = hw.headphone() == 1
 | `sound.looping(handle)` | Query loop state. |
 | `sound.playing(handle)` | True while playing and not paused. |
 | `sound.endstream(handle)` | True after playback finished. |
-| `sound.vol(handle [, 0..100])` | Set/get volume. |
+| `sound.vol(handle [, pct])` | Set/get volume. Any non-negative value is stored; hardware output clamps to `0..100`. |
 | `sound.rate(handle)` | Output rate (always 44100: the PSP hardware rate). |
 | `sound.free(handle)` | Release the sound and its channel. |
 
@@ -1139,17 +1139,21 @@ socket.term()                                    -- close all live sockets
 Sockets are TCP-only Lua userdata. `connect` uses a 10-second connect timeout;
 `accept` waits until a peer arrives or `socket.term()` closes the listener.
 `send` sends all requested bytes and returns the count (or `-1`), while `recv`
-returns a string and its length, or `nil` and `0` on error/EOF. The optional
-`recv` limit defaults to 1024 bytes and is capped at 1 MiB. Module-call forms
-such as `socket.send(sock, data)` and `socket.close(sock)` are also accepted.
+returns a string and its length. EOF (`recv` returns `0` bytes) is reported as
+`"", 0`; a read error returns `nil, 0`. The optional `recv` limit defaults to
+1024 bytes and is capped at 1 MiB. Module-call forms such as
+`socket.send(sock, data)` and `socket.close(sock)` are also accepted.
 
-At most 64 sockets may be live at once, and the userdata `__gc` metamethod
-closes a handle that the script forgets. `socket.term()` closes every tracked
-socket and is the deterministic shutdown path. Ports outside `1..65535` raise;
-a failed connect/listen returns `nil, "connection failed"` or
-`nil, "could not listen"`. UDP, TLS, hostname resolution diagnostics and
-non-blocking mode are not exposed. This is a general TCP primitive: only run
-trusted scripts, because a script can connect to any reachable host and port.
+Up to 64 live sockets are tracked for `socket.term()`; sockets created beyond
+that still work but are left to their `__gc` finalizer. The `__gc` metamethod
+also closes a handle that the script forgets, and `socket.term()` closes every
+tracked socket as the deterministic shutdown path. `connect` accepts ports
+`1..65535`, while `server` also accepts `0` to request a system-assigned port;
+out-of-range values raise. A failed connect/listen returns
+`nil, "connection failed"` or `nil, "could not listen"`. UDP, TLS, hostname
+resolution diagnostics and non-blocking mode are not exposed. This is a general
+TCP primitive: only run trusted scripts, because a script can connect to any
+reachable host and port.
 
 ## http
 
@@ -1163,8 +1167,9 @@ http.term()
 `http.request` performs a synchronous HTTP/1.x request and returns a table with
 `status` (number), `reason` (string), `url` (the original URL), `body` (string),
 `length` (number) and `headers` (a name-to-value table). `GET`, `POST` and other
-HTTP method tokens are sent as given; a non-`nil` body adds
-`Content-Type: application/x-www-form-urlencoded` and `Content-Length`.
+HTTP method tokens are sent as given; a non-`nil`, non-empty body adds
+`Content-Type: application/x-www-form-urlencoded` and `Content-Length`. An
+empty-string body is treated as no body and sends neither header.
 `getfile`/`postfile` write a successful (2xx) response body to the given path
 and return `true`/`false`; existing files are overwritten. OneLua's third
 `getfile` argument (background download) is validated but the request still

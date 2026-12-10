@@ -183,7 +183,7 @@ docker/   PSPSDK build script
 
 | Document | Purpose |
 |---|---|
-| [Wiki: Building](https://github.com/epr-ds/openlua/wiki/Building) | Build, test, debug, add a module |
+| [Wiki: Building](https://github.com/epr-ds/openlua/wiki/Building) | Docker/local builds and host tests |
 | [Wiki: Architecture](https://github.com/epr-ds/openlua/wiki/Architecture) | Boot flow and internals |
 | [Wiki: API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) | Complete Lua API reference |
 | [Project board](https://github.com/users/epr-ds/projects/4) | Phases, issues and priorities |
@@ -208,7 +208,9 @@ a local `openlua-pspdev:local` builder image with `ccache`; later builds reuse
 compiled objects from `docker/.cache/ccache` (git-ignored). Set `JOBS=8` to
 override the parallel job count. See the
 [Building guide](https://github.com/epr-ds/openlua/wiki/Building) for a local
-toolchain build, host tests and debugging.
+toolchain build and host tests, and the
+[Contributing guide](https://github.com/epr-ds/openlua/wiki/Contributing) for
+module and test workflow.
 
 ## OneLua compatibility
 

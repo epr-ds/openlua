@@ -1,6 +1,6 @@
 # Build Instructions
 
-The full development guide is on the
+The full build guide is on the
 [OpenLua wiki](https://github.com/epr-ds/openlua/wiki/Building). This page is
 the short version.
 

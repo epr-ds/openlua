@@ -1,8 +1,11 @@
-# PPSSPP verification
+# PPSSPP verification (historical)
+
+> These captures document PPSSPP v1.20.4 runs and are kept as evidence for the
+> features shown. They are not a current status page. Real-hardware batch
+> results and open gaps live in [`TESTER.md`](../TESTER.md).
 
 These captures were produced with PPSSPP v1.20.4 using the **software**
-renderer on a headless Xvfb display. No PSP hardware was available, so this is
-emulator verification only.
+renderer on a headless Xvfb display. They are emulator-only.
 
 The EBOOT was built with `bash docker/build.sh` and the test script was copied
 next to it as `script.lua` (with `assets/` alongside). Each image is downscaled
@@ -45,8 +48,7 @@ The 3D capture was taken with `demos/3d.lua` and the original generated
 in the emulator config for this capture. The rotating cube is textured and
 depth-tested; the 3D→2D switch is explicit (`amg.mode2d(1)`), and the HUD uses
 the normal 2D blitter. `demos/sfont.lua` was rerun afterwards as a 2D
-regression check. No PSP hardware was available, so 3D remains
-PPSSPP-verified only.
+regression check. This 3D capture is emulator-only.
 
 The four splash captures come from `demos/splash.lua` and the generated
 `assets/splash*.png` images. The first three were taken at roughly 1 s, 3 s and
@@ -55,8 +57,7 @@ where the script continues with a normal `screen.clear`/`screen.print`/
 `screen.flip` loop. Logging was disabled for these runs, so the earlier
 `Log to file` banner does not appear. The timed/skip loop and input edge
 detection are PSP-only; the host test covers argument handling, image loading,
-slide skipping and the no-asset fallback. No PSP hardware was available, so
-splash is also PPSSPP-verified only.
+slide skipping and the no-asset fallback. This splash capture is emulator-only.
 
 The OSK captures come from `demos/osk.lua` at a 960x544 PPSSPP window
 (downscaled to 480x272). The first shows the system keyboard after
@@ -67,8 +68,8 @@ and returns UTF-8 text without leaking GE/display state into the following 2D
 frames. PPSSPP 1.20.4 provides no OSK cancel control (Circle deletes
 characters) and its OSK HLE always reports `PSP_UTILITY_OSK_RESULT_CHANGED`,
 so the `nil` cancel branch cannot be exercised in the emulator; it is covered
-by `test/host/test_osk.lua` and the PSP-only result handling. No PSP hardware
-was available.
+by `test/host/test_osk.lua` and the PSP-only result handling. This OSK capture
+is emulator-only.
 
 The `game` capture comes from `demos/game.lua` at a 960x544 PPSSPP window
 (downscaled to 480x272). The demo reads the generated `assets/sample.pbp`,
@@ -76,8 +77,8 @@ prints the PARAM.SFO fields returned by `game.info`, and blits ICON0, PIC0 and
 PIC1 as ordinary image handles returned by `game.geticon0`/`getpic0`/`getpic1`.
 This confirms the bounds-checked PBP/SFO parser, in-memory image decode and the
 read-only Lua surface. The parser and malformed-input paths are covered by
-`test/host/test_pbp.c` and `test/host/test_game.lua`; no PSP hardware was
-available.
+`test/host/test_pbp.c` and `test/host/test_game.lua`; this capture is
+emulator-only.
 
 The `cam` capture comes from `demos/cam.lua`. PPSSPP's `sceUsbCam` HLE supplies
 a dummy 480x272 JPEG frame, so the demo confirms `cam.init`/`cam.begin`, live
@@ -86,8 +87,8 @@ a dummy 480x272 JPEG frame, so the demo confirms `cam.init`/`cam.begin`, live
 dummy frame, not a real camera picture. PPSSPP 1.20.4 does not implement the
 `sceUsbCam` control get/set HLE, so brightness/contrast/saturation/zoom/effect
 show `n/a`; those setters and the absent-hardware contract are covered by
-`test/host/test_cam.c` and `test/host/test_cam.lua`. No GO! CAM accessory or
-PSP hardware was available.
+`test/host/test_cam.c` and `test/host/test_cam.lua`. No GO! CAM accessory was
+available; this capture is emulator-only.
 
 The `peripherals` capture comes from `demos/peripherals.lua`. PPSSPP's
 `sceUmd` HLE reports the homebrew EBOOT as an inserted `GAME` disc, so the demo
@@ -100,8 +101,8 @@ matches the standard build (the UMD/flash USB modes are omitted at link time)
 and leaves the `sio`/`ir` modules as documented stubs. The demo
 never dumps a disc or exposes flash, and `umd.dumpiso`/`umd.launch` are not
 registered. The UMD helpers and the absent-hardware contract are covered by
-`test/host/test_umd.c` and `test/host/test_peripherals.lua`. No PSP hardware,
-game UMD, USB host or SIO/IR hardware was available.
+`test/host/test_umd.c` and `test/host/test_peripherals.lua`. No game UMD, USB
+host or SIO/IR hardware was available; this capture is emulator-only.
 
 The `network` capture comes from `demos/network.lua`. It shows `wlan.init`
 succeeding (the shared stack initialises) while the connection state is
@@ -112,8 +113,8 @@ Bluetooth stub returning `NO`. It does **not** start the FTP server, add a
 WiFi profile or join an adhoc group. The live TCP/HTTP/FTP paths are covered by
 `test/host/test_net.c` against in-process loopback servers, and the Lua
 contract by `test/host/test_net.lua`; PPSSPP verified registration and the safe
-absence path only. No WiFi, adhoc, Bluetooth or real-LAN hardware was
-available, and HTTPS is unsupported because PSPSDK has no TLS client.
+absence path only. No real WiFi, adhoc, Bluetooth or LAN network was exercised,
+and HTTPS is unsupported because PSPSDK has no TLS client.
 
 The `storage` capture comes from `demos/storage.lua`, with the EBOOT deployed
 under `ms0:/PSP/GAME/OpenLua/` so the boot path is a Memory Stick path rather
@@ -127,7 +128,7 @@ PSP-1000 and PSP-2000/3000) nor emulates the Go's `ef0:` internal storage, so
 the internal-volume and `ef0:`↔`ms0:` paths need real hardware. The
 cross-volume move fallback itself is covered on the host by
 `test/host/test_olfs.c` (`/tmp` vs `/dev/shm`). No PSP Go, M2 card or `ef0:`
-hardware was available.
+hardware was available; this capture is emulator-only.
 
 On a separate desktop run (PPSSPP v1.19.3 on Windows), the standard OpenLua
 EBOOT was copied next to **Halo Zero Infinity PSP** and booted from its own
@@ -156,9 +157,9 @@ PGF decoder. Verified:
   which was the pitch/speed bug fixed later; the current build resamples MP3
   to the 44100 Hz hardware rate.)
 
-`crash.log` stayed absent throughout. This is emulator verification only; the
-game has not yet been run on a real PSP, where FAT case-insensitivity and
-PPSSPP's uppercase traceback paths still need confirmation.
+`crash.log` stayed absent throughout. This game run is emulator-only; FAT
+case-insensitivity and PPSSPP's uppercase traceback paths still need
+confirmation on real hardware.
 
 A follow-up one-sheet flip check used only the right-facing Spartan
 `body.png` and `battlerifle.png` atlases in a standalone OpenLua app: idle and

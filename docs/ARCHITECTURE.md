@@ -94,7 +94,8 @@ for `image` and `timers`, primarily to attach `__gc`.
 - `draw.c` appends solid primitives to the shared GE list with
   `gfx_raw_begin`; gradient quads rely on the smooth-shading state configured
   in `gfx_init`.
-- `screen.flip()` calls `sound_pump()` and then `gfx_flip_scene()`.
+- `screen.flip()` calls `gfx_flip_scene()`; host builds call `sound_pump()`
+  first, while PSP builds feed audio from per-sound output threads.
 
 ### Fonts
 
@@ -231,8 +232,8 @@ is drawn when nothing loads.
 Before the first frame the module calls `gfx3d_finish()` so a preceding 3D
 scene is left in the documented 2D state, clears the current draw buffer with
 `gfx_clear_scene()`, and saves the clear colour so it can be restored when the
-last image has been shown. Frames are presented through `gfx_flip_scene()`,
-which also keeps audio fed via `sound_pump()`. Input uses the same `sceCtrl`
+last image has been shown. Frames are presented through `gfx_flip_scene()`;
+host builds also pump the software mixer. Input uses the same `sceCtrl`
 edge detection as `buttons.read`: a fresh Cross/Circle/Start press advances
 one image. The host build decodes and validates the files but does not enter
 the timing loop, so the logic is covered by `test/host/test_splash.lua`.
@@ -371,8 +372,8 @@ covered by `test/host/test_net.c` (79 checks); the Lua surface and
 absent-network contract are in `test/host/test_net.lua` (94 assertions). All
 transfers are plaintext and the FTP server has no authentication, so these
 features are opt-in and intended for trusted scripts and networks. PPSSPP
-confirmed module registration and the safe-absence path only; no WiFi, adhoc,
-Bluetooth or real-LAN hardware was available.
+confirmed module registration and the safe-absence path only; no real WiFi,
+adhoc, Bluetooth or LAN network was exercised.
 
 ## Audio pipeline
 

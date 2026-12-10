@@ -40,7 +40,8 @@ modules on top of the hardware:
 - `sio` and `ir` are registered with their documented signatures; the
   user-mode build reports them as unavailable because raw serial/IR access
   needs a kernel driver.
-- Native WAV/VMA/MP3 audio, pumped from `screen.flip()`.
+- Native WAV/VMA/MP3 audio, resampled to 44100 Hz and fed by a per-sound output
+  thread on PSP (host tests pump the mixer from `screen.flip()`).
 - Portable storage: files, INI, JSON, save slots, M2/PSP Go volumes and tilemaps.
 - Built-in Entity Component System through `ecs.world`, with generational
   handles so destroyed entities can never alias a later spawn.
@@ -134,10 +135,10 @@ See [docs/API.md](docs/API.md) for every function and its current caveats.
 | Files / INI / Savedata | Implemented; hardening [#24] |
 | JSON | Implemented; host-tested ([#30]) |
 | Tilemaps | Implemented; host-tested ([#26]) |
-| Renderer correctness | Fixed and PPSSPP-verified; PSP hardware pending ([#19], [#20]) |
+| Renderer correctness | Fixed and PPSSPP-verified; a dedicated visual PSP check is still pending ([#19], [#20]) |
 | PSP Go | `app0:`/`ms0:` boot, savedata and file paths verified in PPSSPP (no PSP Go model or `ef0:` emulation); `ef0:` internal-storage and M2 cross-volume check needs hardware ([#31]) |
 | PMF/PSMF video + ATRAC3+ audio | Implemented; PPSSPP-verified ([#5]) |
-| Networking (`wlan`, `socket`, `http`, `ftp`, `adhoc`, `bluetooth`) | Documented subsets implemented; host-tested with in-process loopback servers and PPSSPP-verified for safe absence; real WiFi/adhoc hardware and TLS/background transfers are not available ([#45]) |
+| Networking (`wlan`, `socket`, `http`, `ftp`, `adhoc`, `bluetooth`) | Documented subsets implemented; host-tested with in-process loopback servers and PPSSPP-verified for safe absence; real WiFi/adhoc networking and TLS/background transfers have not been exercised ([#45]) |
 | Hardware test menu (`demos/tester.lua`) | Implemented; all modules covered; PPSSPP and a real PSP-1000 both report 225 checks with 0 fail; PSP-2000/3000/E1000/Go runs pending ([docs/TESTER.md](docs/TESTER.md)) |
 
 The [project board](https://github.com/users/epr-ds/projects/4) is the source
@@ -170,7 +171,7 @@ third_party/
   bzip2/  libbzip2 decompressor (BSD-like)
 assets/   shared demo/test assets
 demos/    runnable Lua demos
-docs/     architecture, API, roadmap, development guide
+docs/     architecture, API, development, tester and release guides
 test/     host and on-device tests
 tools/    asset generators and local PPSSPP
 docker/   PSPSDK build script
@@ -183,13 +184,12 @@ docker/   PSPSDK build script
 | [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Build, test, debug, add a module |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Boot flow and internals |
 | [docs/API.md](docs/API.md) | Complete Lua API reference |
-| [docs/ROADMAP.md](docs/ROADMAP.md) | Phases, issues and priorities |
+| [Project board](https://github.com/users/epr-ds/projects/4) | Phases, issues and priorities |
 | [demos/README.md](demos/README.md) | Runnable examples |
 | [docs/TESTER.md](docs/TESTER.md) | On-device hardware test menu |
 | [docs/RELEASING.md](docs/RELEASING.md) | Versioning, CI/CD and release assets |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Workflow and definition of done |
 | [CHANGELOG.md](CHANGELOG.md) | Recent changes |
-| [docs/onelua-reference](docs/onelua-reference) | OneLua compatibility reference |
 
 ## Build
 
@@ -212,7 +212,7 @@ for a local toolchain build, host tests and debugging.
 | OneLua module | OpenLua | Notes |
 |---|---|---|
 | `screen` | `clear`, `flip`, `print`, `font`, `setcolor`, `textwidth`, `textheight` | Implemented; legacy and OneLua text-first/font-first forms, size/colour/shadow/alignment |
-| `image` | `load`, `new`, `blit`, `blitsprite`, `fliph`, `flipv`, `resize`, transforms | Implemented; method + module-call forms; [#19]/[#20] device pending |
+| `image` | `load`, `new`, `blit`, `blitsprite`, `fliph`, `flipv`, `resize`, transforms | Implemented; method + module-call forms; PPSSPP-verified, dedicated visual PSP transform check pending |
 | `draw` | `line`, `rect`, `fillrect`, `gradrect`, `circle`, `print` | Implemented; `gradrect` takes per-corner colours |
 | `buttons` | `read`, `interval`, `waitforkey`, `analogtodpad`, `homepopup`, `assign`, constants | Implemented; `read` fills OneLua booleans plus `held`/`released`/`analogx`/`analogy`, and still returns the legacy mask |
 | `timers` / `timer` | `new`, `start`, `time`, `gettime`, `stoptime`, `reset`, `startreset` | Implemented; module-level `timer` table plus the original `timers` table ([#21]) |
@@ -238,7 +238,7 @@ for a local toolchain build, host tests and debugging.
 | `maps` | `map.new/blit/set/get` | Host-tested ([#26]) |
 | `json` | `decode`, `encode`, `load`, `save` | Implemented; host-tested ([#30]) |
 | `wlan` | `init`, `term`, `connect`, `disconnect`, `isconnected`, `status`, `getip`, `strength`, `over`, `getconfigs`, `scan`, `autoconnect`, `autostatus` | Read-only connection state plus explicit connect/disconnect; Sony's profile dialog and add/copy/delete/backup/restore calls are not exposed; `getconfigs`/`scan` return empty tables and `autoconnect` is a validated no-op ([#45]) |
-| `socket` | `connect`, `server`, `accept`, `send`, `recv`, `close`, `term` | Blocking TCP client/server userdata with `__gc`; no UDP or TLS; at most 64 live handles and 1 MB per `recv` ([#45]) |
+| `socket` | `connect`, `server`, `accept`, `send`, `recv`, `close`, `term` | Blocking TCP client/server userdata with `__gc`; no UDP or TLS; up to 64 sockets are tracked for `socket.term()`, later ones rely on `__gc`; 1 MB per `recv` ([#45]) |
 | `http` | `getfile`, `postfile`, `request`, `term` | Synchronous HTTP/1.x GET/POST only; no TLS; 15 s timeout, 4 redirects, 16 MB body cap, in-memory cookies; the OneLua background flag is accepted but runs synchronously ([#45]) |
 | `ftp` | `init`, `term`, `state` | Anonymous read-only passive FTP server rooted at the working directory; writes/renames/deletes are rejected; default port 21, override with `OPENLUA_FTP_PORT` ([#45]) |
 | `adhoc` | `init`, `term`, `getmac`, `scan`, `gettotal`; matching/PDP stubs | Lifecycle and peer-list subset; init needs the WLAN switch on; matching/PDP calls return their documented empty results ([#45]) |

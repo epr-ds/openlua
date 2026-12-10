@@ -87,8 +87,9 @@ the probe is simply omitted from the package.
 
 ## Verification scope
 
-A release means the host suite and PSP build passed. It does **not** mean the
-tester was run on real hardware. The release notes and
-[TESTER.md](TESTER.md) state that verification is PPSSPP-only until real
-PSP-1000/2000/3000/E1000/Go reports are collected. Attach `test_report.txt`
-from a real unit when opening a hardware result issue.
+A release means the host suite and PSP build passed. It does **not** mean every
+model or hardware path was exercised. A PSP-1001 (FAT) has completed the
+non-interactive START batch with 225 checks and 0 failures; PSP-2000/3000/
+E1000/Go runs, interactive demo retests, real networking, camera, UMD and PMF
+remain open. Attach `test_report.txt` from a real unit when opening a hardware
+result issue.

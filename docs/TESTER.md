@@ -185,7 +185,7 @@ the app exits.
 ## Current PPSSPP result
 
 The full START batch on PPSSPP v1.20.4 (SDL offscreen + Mesa llvmpipe OpenGL)
-produced, with the standard PGF-disabled PSP build:
+produced, with the standard PSP build:
 
 ```text
 TOTAL 225 checks: 185 pass, 0 fail, 21 info, 19 skip
@@ -194,8 +194,8 @@ TOTAL 225 checks: 185 pass, 0 fail, 21 info, 19 skip
 `INFO` items are values PPSSPP cannot emulate (for example `ef0:` absent,
 UMD metadata, kernel-only hardware IDs, battery capacity/voltage). `SKIP`
 items are interactive-only tests (including camera init/begin/render), the
-deliberately unrun destructive calls, and `FONT.LOAD PGF` when the build cannot
-reach a PGF fixture.
+deliberately unrun destructive calls, and `FONT.LOAD PGF` when no PGF fixture
+is available.
 Zero `FAIL` confirms that every module's non-interactive surface works in the
 emulator; it does **not** prove real-hardware behaviour.
 
@@ -223,7 +223,8 @@ Battery telemetry, power state and the `ms0:` file/savedata paths returned real
 values. `INFO` items are values the menu does not judge (battery capacity) or
 cannot read in user mode (kernel-only hardware IDs, UMD metadata). The
 interactive rows were not run, so this does not verify OSK, PMF playback,
-camera capture, USB, FTP, adhoc or a WLAN connection on hardware.
+camera capture, USB, FTP, adhoc or a WLAN connection on hardware. The
+live-demo Circle/O navigation retest is also still pending.
 
 Things PPSSPP cannot verify and that need a real PSP:
 

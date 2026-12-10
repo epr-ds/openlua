@@ -122,8 +122,8 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   saved to `tester.cfg`, a built-in font fallback and a START batch that writes
   `test_report.txt` with PASS/FAIL/INFO/SKIP totals. `tools/package_tester.sh`
   stages `EBOOT.PBP`, `script.lua` and `assets/`; `docs/TESTER.md` documents
-  deployment, controls, safety and the PPSSPP-only result. The full PPSSPP
-  batch reports 225 checks with 0 fail in the standard PGF-disabled build; a
+  deployment, controls, safety and the PPSSPP and real-hardware results. The
+  full PPSSPP batch reports 225 checks with 0 fail in the standard build; a
   real PSP-1000 (firmware 6.61, `ms0:`) matches that result.
 - Fixed recursive directory deletion on FAT layers that omit `FIO_S_IFDIR`
   from `st_attr`: `olfs_rdelete`, `olfs_list`, `olfs_copy_tree` and
@@ -280,7 +280,7 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Host coverage for map geometry, savedata slot/layout validation and traversal
   rejection, plus a GitHub Actions workflow that runs the host suite and builds
   an `EBOOT.PBP` artifact (#28).
-- Architecture, API, roadmap, development and contributing documentation.
+- Architecture, API, development and contributing documentation.
 - `LICENSE` (MIT).
 - Runnable demos under `demos/` with shared assets under `assets/`.
 
@@ -401,8 +401,8 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   the host CPU count by default, and keep generated files owned by the
   invoking user. The compiler cache lives in git-ignored
   `docker/.cache/ccache`; CI restores and saves the same cache (#8).
-- Documentation split into a navigable `docs/` set; stale design notes moved
-  to `docs/archive/`.
+- Documentation split into a navigable `docs/` set; stale design notes were
+  removed.
 - Demo and asset paths consolidated; generators now default to `assets/`.
 - Project board populated with fields, views and audit-derived backlog.
 - OneLua module-index audit added scoped parity issues #33–#45 (battery,

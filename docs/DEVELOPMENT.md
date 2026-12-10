@@ -189,7 +189,7 @@ third_party/
   bzip2/  bzlib, blocksort, compress, decompress, huffman, crctable, randtable
 assets/   demo/test assets (including assets/3d/ and the splash PNGs)
 demos/    runnable Lua demos
-docs/     architecture, API, roadmap, reference
+docs/     architecture, API, development, tester and release guides
 test/     host and on-device tests
 tools/    asset generators (gen_font.py, gen_3d_assets.py, gen_splash.py, ...),
           package_tester.sh and local PPSSPP
@@ -208,7 +208,7 @@ tools/    asset generators (gen_font.py, gen_3d_assets.py, gen_splash.py, ...),
 
 Keep handle tables small and fixed unless there is a clear ownership reason to
 allocate dynamically. If a module stores a pointer owned by another Lua value
-(for example a map's tileset), anchor it with a registry reference; see #26.
+(for example a map's tileset), anchor it with a registry reference, as `map` does.
 
 ## Debugging boot
 
@@ -220,7 +220,7 @@ allocate dynamically. If a module stores a pointer owned by another Lua value
 - In PPSSPP: disable software rendering and enable fast memory if needed.
 
 If `main()` never runs, the failure is before Lua starts: check the EBOOT,
-toolchain link order and module imports (#6, #7).
+toolchain link order and module imports.
 
 ## Storage paths
 
@@ -277,7 +277,8 @@ volumes; `files.move` uses copy + delete when `sceIoRename` cannot cross from
 
 | Model | Application storage | Save/file roots | Status |
 |---|---|---|---|
-| PSP-1000 / 2000 / 3000 | `ms0:` | `ms0:` | Code path and host tests; device verification pending |
+| PSP-1000 | `ms0:` | `ms0:` | Boot and full START batch passed on a PSP-1001; interactive demo retest pending |
+| PSP-2000 / 3000 | `ms0:` | `ms0:` | Code path and host tests; device verification pending |
 | PSP Go N1000 | `ef0:` internal or `ms0:` M2 | `ef0:` internal + `ms0:` M2 | `app0:`/`ms0:` boot, savedata and file paths verified in PPSSPP 1.20.4; internal `ef0:` + M2 cross-volume verification needs real hardware (#31) |
 | Host tests | `./` | `./` + `data/` | Covered by the host suite, including cross-volume copy/move |
 

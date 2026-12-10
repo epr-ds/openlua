@@ -51,7 +51,7 @@ Expected result: `46 passed, 0 failed`.
 | `third_party/bzip2` | libbzip2 (bzip2 decompression) |
 | `assets/` | Demo and test assets |
 | `demos/` | Runnable Lua scripts |
-| `docs/` | Architecture, API, roadmap, development guide |
+| `docs/` | Architecture, API, development, tester and release guides |
 | `test/` | Host and on-device tests |
 | `tools/` | Asset generators and local PPSSPP |
 

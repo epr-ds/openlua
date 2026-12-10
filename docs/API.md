@@ -144,8 +144,8 @@ facings. The explicit `set` argument is an OpenLua extension; OneLua's
 `image.getw(img)`, `image.geth(img)`, `image.getrealw(img)`,
 `image.getrealh(img)` return the logical or power-of-two padded dimensions.
 
-> Scale, rotation and flip composition is covered by `test/host/test_transform.c`;
-> device verification is tracked in #19 and #20.
+> Scale, rotation and flip composition is covered by `test/host/test_transform.c`
+> and PPSSPP; a dedicated visual PSP transform check is still pending.
 
 ## draw
 
@@ -931,8 +931,8 @@ destructive OneLua operations `game.pack`, `game.add`, `game.remove`,
 On the host build the parser and Lua surface are covered by
 `test/host/test_pbp.c` (53 checks) and `test/host/test_game.lua` (46
 assertions) using the generated `assets/sample.pbp` fixture. PPSSPP
-verification covers the extracted images and the rendered table. No PSP
-hardware was available.
+verification covers the extracted images and the rendered table; this capture
+is emulator-only.
 
 ## cam
 
@@ -984,7 +984,7 @@ OneLua/PSPSDK value converters (`test/host/test_cam.c`, 23 checks, and
 `test/host/test_cam.lua`, 90 assertions). PPSSPP supplies a dummy camera
 frame, so the active init/begin/render/toimage/shot path is PPSSPP-verified;
 its control getters are not implemented in PPSSPP (`n/a`), and no real GO! CAM
-hardware was available.
+accessory was available.
 
 ## umd
 
@@ -1387,36 +1387,36 @@ implemented yet.
 | VRAM placement | Accepted; textures stay in RAM |
 | Texture `trans` scrolling | Stored; not applied by `texture3d.draw` |
 | OBJ normals, multiple UV sets, smoothing groups | Parsed as needed for geometry; normals/smoothing unused |
-| Real PSP hardware verification | Only PPSSPP was available; see `docs/verification/README.md` |
+| Real PSP hardware verification | 3D visual output has only been checked in PPSSPP; see `docs/verification/README.md` |
 
-## Planned modules
+## Not implemented
 
 | Module | Status |
 |---|---|
-| Archive extraction (`files.extract`) | ZIP, TAR, TAR.GZ, GZIP, TAR.BZ2 and BZIP2 implemented; RAR/7z/xz recognised but unsupported |
 | VSH save dialog | Not implemented |
 | IRC client | Not implemented |
 | MP4 container support | Not implemented (PMF/PSMF playback works) |
+| RAR/7z/xz extraction | Detected and reported as unsupported; ZIP, TAR, GZIP and BZIP2 work |
 
 ## Known API deviations
 
-| Area | Current behaviour | Tracking |
+| Area | Current behaviour | Reference |
 |---|---|---|
 | WLAN profiles | The Sony profile dialog and add/copy/delete/backup/restore calls are not registered; `getconfigs`/`scan` return empty tables and `autoconnect` is a validated no-op | #45 |
 | HTTP transport | Synchronous plaintext HTTP/1.x only; no TLS, proxy, authentication, certificate validation or background downloads. `getfile`'s background flag is accepted but ignored | #45 |
 | HTTP limits | 16 MB response body, 16 KB headers, 4 redirects, 8 in-memory cookies and a 15 s connect timeout | #45 |
 | FTP | Anonymous read-only passive server rooted at the working directory; no authentication, writes, renames or deletes | #45 |
-| Sockets | Blocking TCP only; no UDP, TLS or non-blocking mode. 64 live handles maximum and 1 MB per `recv` | #45 |
+| Sockets | Blocking TCP only; no UDP, TLS or non-blocking mode. Up to 64 sockets are tracked for `socket.term()`; additional sockets are left to `__gc`. 1 MB per `recv` | #45 |
 | Adhoc matching/PDP | `sendrequest` returns `false`, `getrequest` `{}`, `accept`/`reject` do nothing, `send` returns `0` and `recv` returns `nil`; peer-list scanning is implemented | #45 |
 | Bluetooth | Compatibility stub; all calls return `false` because the PSP has no built-in radio and PSPSDK has no stack | #45 |
-| Network verification | Loopback socket/HTTP/FTP paths are host-tested; PPSSPP verified the registered modules and safe absence only. No WiFi, adhoc, Bluetooth or real-LAN hardware was available | #45 |
+| Network verification | Loopback socket/HTTP/FTP paths are host-tested; PPSSPP verified the registered modules and safe absence only. No real WiFi, adhoc, Bluetooth or LAN network was exercised | #45 |
 | Archives | ZIP (stored/deflate), TAR, TAR.GZ, GZIP, TAR.BZ2 and BZIP2; RAR, 7z and xz are detected but return `unsupported archive format`. ZipCrypto/AES entries and non-store/deflate ZIP methods are rejected. `threadextract`/`threadextractfile` run synchronously | #49 |
 | Splash assets | `splash.show`/`old` share the same renderer and differ only in their default asset; `oldschool` is an original tribute rather than the historical OSLib artwork | #41 |
 | Splash timing | Fixed at about 2 s per image with a 250 ms fade-in and 300 ms fade-out; skip advances one image at a time | #41 |
 | OSK cancel verification | PPSSPP 1.20.4 has no OSK cancel control and its HLE always returns `RESULT_CHANGED`; confirm/edit is PPSSPP-verified, the `nil` cancel branch is host-tested and PSP-only | #42 |
 | OSK Chinese modes | PSPSDK has no Chinese input-language value, so OneLua modes `9`/`10` use the firmware default | #42 |
-| Camera controls in PPSSPP | PPSSPP 1.20.4 provides dummy video frames but its `sceUsbCam` get/set control HLE is unimplemented, so getters show `n/a` there; the setters still run on real hardware | #43 |
-| Camera hardware verification | The active path was checked with PPSSPP dummy frames only; no GO! CAM accessory or PSP hardware was available | #43 |
+| Camera controls in PPSSPP | PPSSPP 1.20.4 provides dummy video frames but its `sceUsbCam` get/set control HLE is unimplemented, so getters show `n/a` there; no control behaviour has been checked against a GO! CAM | #43 |
+| Camera hardware verification | The active path was checked with PPSSPP dummy frames only; no GO! CAM accessory was available | #43 |
 | UMD size | `umd.size` sums the mounted ISO9660 tree with a depth/entry budget, so it is an estimate of visible files rather than raw disc capacity | #44 |
 | UMD dump/launch | `umd.dumpiso` and `umd.launch` are not registered; they write disc images or start other applications | #44 |
 | USB device modes | `usb.umd`/`flash*` need Sony's `pspUsbDevice` (`_usbdevice.prx`); importing it statically breaks EBOOT loading with `8002013C`, so the standard build omits it and those calls are no-ops with `isactive` false | #44 |
@@ -1426,9 +1426,9 @@ implemented yet.
 | IR | Raw IR needs a kernel SIRC/IrDA driver and only PSP-1000 has the port; `ir.init` is `0`, `read` is `nil` and `write` is `-1` | #44 |
 | Peripheral verification | UMD present/init/type and USB state flags were checked in PPSSPP only; game-disc metadata, flash/UMD USB modes and SIO/IR need real hardware or CFW | #44 |
 | 3D modules | `amg`/`cam3d`/`texture3d`/`model3d` support the documented subset (textured static OBJ models, camera, fog, points/lines/triangles); lighting, animation and transparent passes are not implemented | #39 |
-| 3D verification | Textured rotating cube and the 2D sfont regression were checked in PPSSPP only; no PSP hardware was available | #39 |
-| Transforms | Implemented and PPSSPP-verified; PSP hardware pending | #19, #20 |
-| PMF audio | ATRAC3+ path implemented and verified through a PPSSPP WAV dump; no PSP hardware run yet | #5 |
+| 3D verification | Textured rotating cube and the 2D sfont regression were checked in PPSSPP only; no visual 3D capture on PSP is recorded | #39 |
+| Transforms | Implemented and PPSSPP-verified; a dedicated visual PSP check is still pending | #19, #20 |
+| PMF audio | ATRAC3+ path implemented and verified through a PPSSPP WAV dump; no PSP playback run yet | #5 |
 | Battery mode/EEPROM | Read-only telemetry implemented; serial/mode return `"-"` and mode/EEPROM calls return `0` without hardware access | #33 |
 | Power off | PSPSDK exposes no user-mode software shutdown; `power.off()` requests standby, and a full power-off needs the hardware switch | #34 |
 | OS password/CFW | `os.password()` returns `""` because PSPSDK has no public password API; `os.cfw()` returns `"UNK"` because no reliable CFW detector exists | #35 |

@@ -54,7 +54,8 @@ modules on top of the hardware:
   routing through the OneLua `hw` table.
 - An on-device hardware test menu (`demos/tester.lua`) that covers every
   module, saves a declared PSP model and writes a PASS/FAIL/INFO/SKIP report;
-  stage it with `bash tools/package_tester.sh` (see [docs/TESTER.md](docs/TESTER.md)).
+  stage it with `bash tools/package_tester.sh` (see the
+  [Hardware Test Menu](https://github.com/epr-ds/openlua/wiki/Hardware-Test-Menu)).
 - Builds with PSPSDK in Docker; storage and platform modules are host-testable.
 
 ## Quick start
@@ -72,7 +73,8 @@ In PPSSPP, disable software rendering and enable fast memory if needed.
 
 Prebuilt, versioned releases (EBOOT.PBP plus the full tester package) are
 published automatically by GitHub Actions on every push to `main`; see
-[docs/RELEASING.md](docs/RELEASING.md) or the repository's Releases page.
+the [Releasing guide](https://github.com/epr-ds/openlua/wiki/Releasing) or the
+repository's Releases page.
 
 Host tests (no PSP toolchain required):
 
@@ -107,7 +109,8 @@ end
 ```
 
 Image instance functions work in both forms: `image.getw(img)` and `img:getw()`.
-See [docs/API.md](docs/API.md) for every function and its current caveats.
+See the [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference)
+for every function and its current caveats.
 
 ## Status
 
@@ -139,7 +142,7 @@ See [docs/API.md](docs/API.md) for every function and its current caveats.
 | PSP Go | `app0:`/`ms0:` boot, savedata and file paths verified in PPSSPP (no PSP Go model or `ef0:` emulation); `ef0:` internal-storage and M2 cross-volume check needs hardware ([#31]) |
 | PMF/PSMF video + ATRAC3+ audio | Implemented; PPSSPP-verified ([#5]) |
 | Networking (`wlan`, `socket`, `http`, `ftp`, `adhoc`, `bluetooth`) | Documented subsets implemented; host-tested with in-process loopback servers and PPSSPP-verified for safe absence; real WiFi/adhoc networking and TLS/background transfers have not been exercised ([#45]) |
-| Hardware test menu (`demos/tester.lua`) | Implemented; all modules covered; PPSSPP and a real PSP-1000 both report 225 checks with 0 fail; PSP-2000/3000/E1000/Go runs pending ([docs/TESTER.md](docs/TESTER.md)) |
+| Hardware test menu (`demos/tester.lua`) | Implemented; all modules covered; PPSSPP and a real PSP-1000 both report 225 checks with 0 fail; PSP-2000/3000/E1000/Go runs pending ([Hardware Test Menu](https://github.com/epr-ds/openlua/wiki/Hardware-Test-Menu)) |
 
 The [project board](https://github.com/users/epr-ds/projects/4) is the source
 of truth for remaining work.
@@ -171,7 +174,6 @@ third_party/
   bzip2/  libbzip2 decompressor (BSD-like)
 assets/   shared demo/test assets
 demos/    runnable Lua demos
-docs/     architecture, API, development, tester and release guides
 test/     host and on-device tests
 tools/    asset generators and local PPSSPP
 docker/   PSPSDK build script
@@ -181,13 +183,13 @@ docker/   PSPSDK build script
 
 | Document | Purpose |
 |---|---|
-| [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) | Build, test, debug, add a module |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Boot flow and internals |
-| [docs/API.md](docs/API.md) | Complete Lua API reference |
+| [Wiki: Building](https://github.com/epr-ds/openlua/wiki/Building) | Build, test, debug, add a module |
+| [Wiki: Architecture](https://github.com/epr-ds/openlua/wiki/Architecture) | Boot flow and internals |
+| [Wiki: API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) | Complete Lua API reference |
 | [Project board](https://github.com/users/epr-ds/projects/4) | Phases, issues and priorities |
 | [demos/README.md](demos/README.md) | Runnable examples |
-| [docs/TESTER.md](docs/TESTER.md) | On-device hardware test menu |
-| [docs/RELEASING.md](docs/RELEASING.md) | Versioning, CI/CD and release assets |
+| [Wiki: Hardware Test Menu](https://github.com/epr-ds/openlua/wiki/Hardware-Test-Menu) | On-device hardware test menu |
+| [Wiki: Releasing](https://github.com/epr-ds/openlua/wiki/Releasing) | Versioning, CI/CD and release assets |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Workflow and definition of done |
 | [CHANGELOG.md](CHANGELOG.md) | Recent changes |
 
@@ -204,8 +206,9 @@ bash docker/build.sh
 Requirements: Docker and the `pspdev/pspdev:latest` image. The first run builds
 a local `openlua-pspdev:local` builder image with `ccache`; later builds reuse
 compiled objects from `docker/.cache/ccache` (git-ignored). Set `JOBS=8` to
-override the parallel job count. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
-for a local toolchain build, host tests and debugging.
+override the parallel job count. See the
+[Building guide](https://github.com/epr-ds/openlua/wiki/Building) for a local
+toolchain build, host tests and debugging.
 
 ## OneLua compatibility
 

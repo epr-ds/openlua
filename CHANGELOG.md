@@ -1,7 +1,9 @@
 # Changelog
 
 All notable changes to OpenLua are recorded here. The project is pre-1.0 and
-APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
+APIs may still change; see the
+[API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) for the
+current surface.
 
 ## Unreleased
 
@@ -115,14 +117,17 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   host suite and PSP build, bump the patch version from the latest `v*` tag,
   tag the commit and publish `openlua-tester-<version>.zip`,
   `openlua-<version>.EBOOT.PBP` and `SHA256SUMS.txt`. A manual dispatch can
-  choose a minor/major/pre-release version. See `docs/RELEASING.md`.
+  choose a minor/major/pre-release version. See the
+  [Releasing guide](https://github.com/epr-ds/openlua/wiki/Releasing).
 - `demos/tester.lua`, a self-contained on-device test menu for every module on
   PSP-1000/2000/3000/E1000/Go. It has per-page checks, interactive
   hardware actions behind explicit key presses, a SELECT-cycled declared model
   saved to `tester.cfg`, a built-in font fallback and a START batch that writes
   `test_report.txt` with PASS/FAIL/INFO/SKIP totals. `tools/package_tester.sh`
-  stages `EBOOT.PBP`, `script.lua` and `assets/`; `docs/TESTER.md` documents
-  deployment, controls, safety and the PPSSPP and real-hardware results. The
+  stages `EBOOT.PBP`, `script.lua` and `assets/`; the
+  [Hardware Test Menu](https://github.com/epr-ds/openlua/wiki/Hardware-Test-Menu)
+  documents deployment, controls, safety and the PPSSPP and real-hardware
+  results. The
   full PPSSPP batch reports 225 checks with 0 fail in the standard build; a
   real PSP-1000 (firmware 6.61, `ms0:`) matches that result.
 - Fixed recursive directory deletion on FAT layers that omit `FIO_S_IFDIR`
@@ -217,7 +222,8 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
   `assets/3d/` cube/MTL/checker, a rotating `demos/3d.lua` PPSSPP capture and a
   2D `sfont` regression capture. Lighting, animation, transparent face sorting
   and real-hardware verification remain out of scope and are documented in
-  `docs/API.md` (#39).
+  the [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference)
+  (#39).
 - OneLua PGF font support: `font.load(path)` opens a PSP PGF through
   `sceLibFont`, rasterizes printable ASCII (`0x20`..`0x7E`) into a cached
   <=512 px RGBA atlas, and returns a proportional font handle;
@@ -283,6 +289,11 @@ APIs may still change; see [docs/API.md](docs/API.md) for the current surface.
 - Architecture, API, development and contributing documentation.
 - `LICENSE` (MIT).
 - Runnable demos under `demos/` with shared assets under `assets/`.
+
+### Removed
+- The repository `docs/` tree. Documentation now lives on the
+  [project wiki](https://github.com/epr-ds/openlua/wiki); README, build,
+  contributor, demo and source references point there.
 
 ### Changed
 - ECS worlds now store components as one Lua table per live slot, keyed by

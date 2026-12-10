@@ -1,12 +1,15 @@
 # Contributing to OpenLua
 
 Thanks for helping. OpenLua targets the OneLua API on PSP, with a portable
-storage layer and host tests.
+storage layer and host tests. Documentation lives on the
+[project wiki](https://github.com/epr-ds/openlua/wiki); update it alongside
+user-facing changes instead of adding files under `docs/`.
 
 ## Before you start
 
-1. Read [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) and
-   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+1. Read the [Building](https://github.com/epr-ds/openlua/wiki/Building) and
+   [Architecture](https://github.com/epr-ds/openlua/wiki/Architecture) wiki
+   pages.
 2. Check the [project board](https://github.com/users/epr-ds/projects/4) and
    existing issues. Work that is already tracked should be claimed there.
 3. For a new bug or feature, open an issue first (or ask on an existing one).
@@ -59,7 +62,8 @@ Link the issue in the PR description so the board shows progress.
 - [ ] Host tests pass (`bash test/host/run.sh`).
 - [ ] Repository hygiene check passes (`bash tools/check_repo_hygiene.sh`).
 - [ ] PSP build succeeds if PSP code changed.
-- [ ] New/changed public API is documented in `docs/API.md`.
+- [ ] New/changed public API is documented on the
+      [wiki API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference).
 - [ ] Demos still run or are updated.
 - [ ] No new tracked binaries or secrets.
 - [ ] Related issue is linked (`Closes #NN`).

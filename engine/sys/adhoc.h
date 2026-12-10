@@ -2,7 +2,7 @@
  *
  * Lifecycle, MAC and peer-list subset.  The matching-request and PDP data
  * calls are registered with their documented signatures but report "nothing
- * available" in this build; see docs/API.md.
+ * available" in this build; see the wiki API reference.
  */
 
 #ifndef OL_ADHOC_H

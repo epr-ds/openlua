@@ -644,7 +644,7 @@ static int l_getfile(lua_State *L)
     const char *path = luaL_checkstring(L, 2);
 
     /* OneLua's third argument (background download) is accepted but the
-     * request still runs synchronously; see docs/API.md. */
+     * request still runs synchronously; see the wiki API reference. */
     if (lua_gettop(L) >= 3)
         (void)luaL_checkinteger(L, 3);
     lua_pushboolean(L, http_getfile(url, path));

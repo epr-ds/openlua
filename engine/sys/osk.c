@@ -12,7 +12,7 @@
  * The OneLua language list is mapped by meaning to
  * SceUtilityOskInputLanguage.  The PSP enum has no Chinese entries, so modes
  * 9/10 (Traditional/Simplified Chinese) fall back to the firmware default,
- * which is documented in docs/API.md.
+ * which is documented in the wiki API reference.
  *
  * Confirming returns the edited UTF-8 string, including "" for empty input.
  * Cancelling (or an OSK start/status failure) returns nil.

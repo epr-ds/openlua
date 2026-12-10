@@ -2,7 +2,8 @@
  *
  * The supported subset is deliberately explicit: scene lifetime, perspective,
  * render style, fog and 2D/3D switching.  Lighting, raytracing, culling helpers
- * and screenshots are not registered; docs/API.md lists them as unsupported.
+ * and screenshots are not registered; the wiki API reference lists them as
+ * unsupported.
  */
 
 #include "amg.h"

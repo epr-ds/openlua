@@ -5,7 +5,7 @@ standalone: the engine loads a single `script.lua` from its working directory.
 
 ## Running
 
-1. Build/deploy the engine (see [../docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md)).
+1. Build/deploy the engine (see the [Building guide](https://github.com/epr-ds/openlua/wiki/Building)).
 2. Copy a demo to the app directory as `script.lua`:
 
    ```bash
@@ -60,7 +60,7 @@ non-interactive check and writes `test_report.txt`. Destructive calls
 (`os.exit`, `os.restart`, `power.suspend/off/lock`, flash writes, FTP server)
 are never made automatically; USB, network, camera, OSK, PMF and splash
 actions only start on the documented key press. The full reference, safety
-notes and current PPSSPP result are in [../docs/TESTER.md](../docs/TESTER.md).
+notes and current PPSSPP result are in [Hardware Test Menu](https://github.com/epr-ds/openlua/wiki/Hardware-Test-Menu).
 
 ## Assets
 
@@ -99,13 +99,13 @@ notes and current PPSSPP result are in [../docs/TESTER.md](../docs/TESTER.md).
   `amg.update()` instead of `screen.flip()`. 3D texture UVs are normalised;
   `texture3d` quality/location are stored for parity but pixels stay ABGR 8888
   in RAM. Lighting, animation and transparent face sorting are not implemented
-  yet; see [../docs/API.md](../docs/API.md) and #39.
+  yet; see [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) and #39.
 - `splash.*` is blocking: each image is shown for about 2 s and a fresh
   Cross/Circle/Start press advances the slideshow. Missing assets are skipped;
   if nothing loads, an original geometric fallback is drawn. Splash restores
   the 2D GE state and the previous clear colour, so the frame loop works
   normally afterwards. `splash.oldschool()` uses an original tribute screen,
-  not the historical OSLib artwork; see [../docs/API.md](../docs/API.md) and
+  not the historical OSLib artwork; see [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) and
   #41.
 - `osk.init` is blocking and uses the PSP system keyboard. Confirm returns the
   edited string (possibly `""`); cancel returns `nil`. Arguments are clamped
@@ -113,19 +113,19 @@ notes and current PPSSPP result are in [../docs/TESTER.md](../docs/TESTER.md).
   fall back to the firmware default because PSPSDK has no Chinese enum. PPSSPP
   1.20.4 has no cancel control (Circle deletes) and always reports
   `RESULT_CHANGED`, so the `nil` branch is host-tested and PSP-only; see
-  [../docs/API.md](../docs/API.md) and #42.
+  [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) and #42.
 - `game` is read-only. `game.info` returns PARAM.SFO fields and
   `geticon0`/`getpic0`/`getpic1` return normal `image` handles; missing,
   non-PBP or malformed files return `nil`. ISO/CSO images are not parsed, and
   `game.pack`/`add`/`remove`/`unpack`/`launch` are intentionally not registered.
   The demo uses the synthetic `assets/sample.pbp`; see
-  [../docs/API.md](../docs/API.md) and #40.
+  [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) and #40.
 - `cam.*` drives the optional GO! CAM USB accessory. Without a camera,
   `init`/`begin` return `0`, getters return `-1`, state/available are false and
   render/toimage do nothing. PPSSPP provides dummy frames, so `demos/cam.lua`
   verifies the active path there; its control getters report `n/a` because
   PPSSPP does not implement that HLE. Call `cam.term()` before switching to
-  USB storage mode. See [../docs/API.md](../docs/API.md) and #43.
+  USB storage mode. See [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) and #43.
 - `peripherals.lua` only reads state, then activates USB mass storage with
   `usb.mstick()`; it never exposes flash or dumps a disc. `umd.dumpiso` and
   `umd.launch` are not registered. UMD metadata (`gameid`/`info`) needs a game
@@ -134,22 +134,22 @@ notes and current PPSSPP result are in [../docs/TESTER.md](../docs/TESTER.md).
   `_usbdevice.prx`; the standard build omits that import so the EBOOT boots on
   a normal CFW, and those calls are no-ops. `sio`/`ir` report unavailable
   because raw access needs a kernel driver. USB storage and the camera cannot
-  be active together. See [../docs/API.md](../docs/API.md) and #44.
+  be active together. See [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference) and #44.
 - `network.lua` never starts the FTP server and only attempts refused loopback
   connections, so it is safe without WiFi. `wlan` profiles and access points
   report empty tables, adhoc needs the WLAN switch on, and Bluetooth is always
   unavailable. HTTP is plaintext and synchronous; there is no TLS. If you test
   `ftp.init()` yourself, remember it exposes the working directory anonymously
-  on the selected port until `ftp.term()`. See [../docs/API.md](../docs/API.md)
+  on the selected port until `ftp.term()`. See [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference)
   and #45.
 - `storage.lua` only creates `PSP/OPENLUA_COMPAT` for its probe and removes it
   afterwards; savedata uses the game id `OPENLUA1` and deletes it at the end.
   A PSP Go shows `ef0: YES` and both cross-volume copy and move; PPSSPP 1.20.4
   does not emulate `ef0:`, so it shows `ef0: NO` while `app0:`/`ms0:` boot,
-  savedata and file operations still pass. See [../docs/DEVELOPMENT.md](../docs/DEVELOPMENT.md)
+  savedata and file operations still pass. See [Building guide](https://github.com/epr-ds/openlua/wiki/Building)
   and #31.
 - `batt.mode()`/`batt.serial()` return `"-"`; mode changes and EEPROM
-  backup/restore are safe no-ops. See [../docs/API.md](../docs/API.md).
+  backup/restore are safe no-ops. See [API Reference](https://github.com/epr-ds/openlua/wiki/API-Reference).
 - `power.suspend()`/`power.off()` can sleep a real PSP, so the power demo never
   calls them. `power.off()` requests standby, not a true shutdown; use the
   hardware power switch for that (#34).

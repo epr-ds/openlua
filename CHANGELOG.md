@@ -299,6 +299,8 @@ current surface.
   only applied to them.
 
 ### Changed
+- README condensed to a project overview, quick start, example and status
+  summary; the module, compatibility and status tables now live on the wiki.
 - ECS worlds now store components as one Lua table per live slot, keyed by
   component name, instead of one table per component name keyed by the entity
   handle. A component `get`/`set`/`has`/`remove` drops from four table lookups

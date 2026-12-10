@@ -23,15 +23,11 @@ __pycache__/
 # Docker cache
 docker/.cache/
 
-# Generated demo output
-demos/*/output.png
-demos/*/script.lua
+# Camera demo output
 cam_snapshot.png
-test_hello/script.lua
 
 # Logs
 *.log
-openlua.log
 
 # Local emulator mounts
 flash0/

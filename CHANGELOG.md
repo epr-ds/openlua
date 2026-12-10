@@ -294,6 +294,9 @@ current surface.
 - The repository `docs/` tree. Documentation now lives on the
   [project wiki](https://github.com/epr-ds/openlua/wiki); README, build,
   contributor, demo and source references point there.
+- Bring-up leftovers: `Makefile.hello`, `Makefile.helloA`, `tests/helloA`,
+  `tests/hello_psp` and `test_hello`, plus the `.gitignore` patterns that
+  only applied to them.
 
 ### Changed
 - ECS worlds now store components as one Lua table per live slot, keyed by

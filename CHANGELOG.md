@@ -519,7 +519,8 @@ current surface.
   eight font slots. Verified with a host navigation simulation covering every
   page opened with both X and O, and in PPSSPP v1.20.4 for all five demo pages
   (demo starts, first O returns to the page, second O returns to the menu).
-  Real-hardware retest is pending.
+  Verified interactively on a PSP-1001 (6.61 PRO-C Infinity) running
+  `v0.1.30`.
 - The PSP build no longer statically imports `pspUsbDevice` and
   `sceUsbstorBoot`. On a normal CFW boot where `_usbdevice.prx` is not running,
   those imports made the EBOOT refuse to launch with `8002013C`
